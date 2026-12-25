@@ -99,7 +99,7 @@ namespace Stickies.UI
 
         /// <summary>
         /// Shortcuts while the panel has focus: Ctrl+F search, Ctrl+Enter save the issue (or post the comment being
-        /// typed), Esc close the issue / discard a new one / clear the search, F5 reload, Enter open the issue's view
+        /// typed), Esc clear the search / close the issue (unsaved text is kept), F5 reload, Enter open the issue's view
         /// (in the list). Ctrl+S and Ctrl+N are avoided: Revit could also act on them (save the model, new project).
         /// </summary>
         private void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -122,8 +122,7 @@ namespace Stickies.UI
             else if (e.Key == Key.Escape && mods == ModifierKeys.None)
             {
                 if (SearchBox.IsKeyboardFocusWithin && !string.IsNullOrEmpty(ViewModel.SearchText)) ViewModel.SearchText = null;
-                else if (editor != null && editor.IsNew) editor.RevertCommand.Execute(null);
-                else if (editor != null && !editor.IsDirty) ViewModel.CloseEditorCommand.Execute(null);
+                else if (editor != null) ViewModel.CloseOrKeep();
                 else return;
                 e.Handled = true;
             }

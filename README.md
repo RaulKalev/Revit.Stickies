@@ -39,7 +39,8 @@ Click **Stickies** on the ribbon to open the Stickies pane. You can dock it anyw
 The first time you open a project, Stickies asks where to keep its notes. Pick **Create next to the model** and a
 `_stickies` folder is made next to the model file. For a workshared model, that's next to the central file. Everyone
 who opens the model from the same Dropbox folder then shares the same notes. If the model isn't in a folder (for
-example a cloud model), choose the project's shared folder yourself. Stickies remembers it.
+example a cloud model), choose the project's shared folder yourself. Stickies remembers it for this model on your
+computer. If the model is later moved, or saved under another name, it may ask once more.
 
 <img src="docs/images/first-time-setup.png" width="300" alt="Choosing where to keep the notes">
 
@@ -54,6 +55,10 @@ Stickies remembers the view as you saw it: its zoom, and for 3D views the camera
 there was none). Anyone who
 **double-clicks** the note later gets exactly that view back.
 
+You can look at another note, or switch to another project, before you've finished writing. Stickies keeps what you
+typed. A new note waits in a line above the list (**Continue** opens it again, the bin throws it away), and a note with
+unsaved changes gets a pencil. Unfinished text is kept until you close Revit.
+
 <img src="docs/images/new-issue.png" width="300" alt="Adding a new issue">
 
 ## Working through notes
@@ -62,14 +67,19 @@ there was none). Anyone who
 - **Double-click** a note (or press Enter) to jump to its view.
 - Move it along with **Start**, **Resolve** and **Reopen**. Whoever created a note **closes** it once they've checked
   the fix.
+- A note made in a 3D view opens in a 3D view of your own, named *Stickies - (your Revit user name)*, which looks the
+  same. The view it was made in stays as its owner left it. Stickies makes your view the first time it's needed, and
+  you can delete it whenever you like.
 - A note shows *View not found* or *Element not found* when its view or element has been deleted from the model.
 
 ## Markers on views
 
 Each note appears in the view as a numbered marker, in the colour of its status: blue for open, orange for in
-progress, green for resolved, grey for closed. The note you have open gets a white ring. **Click** a marker to open
+progress, green for resolved, grey for closed. The dot is the exact spot, and the number sits beside it so you can
+still see and select what's underneath. The note you have open gets a white ring. **Click** a number to open
 its note in the Stickies panel (the panel opens if it was closed); **double-click** it to jump to the view exactly as
-it was when the note was made.
+it was when the note was made. While you're using a Revit tool, such as placing or moving something, markers leave your
+clicks alone.
 
 Markers show in the view where the note was made. Notes made in a 3D view also show in any other view that shows
 their spot. Use the **eye** button
@@ -117,13 +127,18 @@ theme.
 P123 School/            the project's Dropbox folder, next to the model
   P123_EN.rvt
   _stickies/
-    project.json        which model these notes belong to
+    project.json        which model the folder was set up for
     active/             one small file per note
     archive/            done notes, one file per month (2026-10.json, ...)
 ```
 
 Each note is a plain JSON file, so the folder can be backed up, synced or read by other tools. The format is
 described in [docs/DATA-FORMAT.md](docs/DATA-FORMAT.md).
+
+**Several models in one folder.** Models next to each other, such as `P123_EN.rvt` and `P123_EL.rvt`, share one
+`_stickies` folder. You see the notes made in the model you have open. If the folder has notes from other models, the
+bottom of the pane says so, and **Show** lists them too. Use it as well when you've saved the model under a new name and
+kept the old file beside it.
 
 **Tidying up.** Once a note is resolved or closed and nobody has touched it for a week, Stickies moves it from
 `active/` into that month's archive file. That keeps the active folder small. Archived notes still show in the list
@@ -142,7 +157,7 @@ While the Stickies pane has focus:
 | Ctrl+F | Search |
 | Enter | Open the selected note's view |
 | Ctrl+Enter | Save the open note, or post the comment you are typing |
-| Esc | Close the open note, discard a new one, or clear the search |
+| Esc | Clear the search, or close the open note (what you typed is kept) |
 | F5 | Reload the notes |
 
 ## Status

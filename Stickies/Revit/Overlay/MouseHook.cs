@@ -7,33 +7,39 @@ namespace Stickies.Revit.Overlay
 {
     /// <summary>
     /// Notices left clicks on markers and cards. Revit has no click event for views, so a mouse hook watches Revit's UI
-    /// thread only (WH_MOUSE, not a system-wide hook). A press that lands on a marker or card belongs to Stickies: the
-    /// press and its release are kept from Revit (so it does not also select or edit the element underneath) and
-    /// reported as a click. Every other mouse message passes through untouched. A release more than a few pixels from
-    /// the press is a drag, not a click.
+    /// thread only (WH_MOUSE, not a system-wide hook). The hook also sees clicks in dialogs and palettes of that thread,
+    /// so the window under the mouse is passed on and must be the view itself. A press that lands on a marker or card
+    /// belongs to Stickies: the press and its release are kept from Revit (so it does not also select or edit the element
+    /// underneath) and reported as a click. Every other mouse message passes through untouched. A release more than a few
+    /// pixels from the press is a drag, not a click.
     /// </summary>
     internal sealed class MouseHook : IDisposable
     {
         private const int WH_MOUSE = 7;
         private const int HC_ACTION = 0;
+        private const int WM_MOUSEMOVE = 0x0200;
         private const int WM_LBUTTONDOWN = 0x0201;
         private const int WM_LBUTTONUP = 0x0202;
         private const int WM_LBUTTONDBLCLK = 0x0203;
         private const int ClickTolerance = 4;
 
         private readonly HookProc _proc; // kept referenced: the hook calls it from native code
-        private readonly Func<int, int, bool> _isTarget;
-        private readonly Action<int, int> _clicked;
+        private readonly Func<int, int, IntPtr, string> _hitTest;
+        private readonly Action<string> _clicked;
+        private readonly Action _moved;
         private IntPtr _hook;
         private int _downX, _downY;
-        private bool _pressed;
+        private string _pressed;
 
-        /// <param name="isTarget">Whether a screen point is on a marker or card (decided when the button goes down).</param>
-        /// <param name="clicked">Called with the screen point after a click on a target.</param>
-        public MouseHook(Func<int, int, bool> isTarget, Action<int, int> clicked)
+        /// <param name="hitTest">The issue whose marker or card is at a screen point in the given window, or null
+        /// (decided when the button goes down).</param>
+        /// <param name="clicked">Called with that issue after a click.</param>
+        /// <param name="moved">Called whenever the mouse moves over any of Revit's windows.</param>
+        public MouseHook(Func<int, int, IntPtr, string> hitTest, Action<string> clicked, Action moved)
         {
-            _isTarget = isTarget;
+            _hitTest = hitTest;
             _clicked = clicked;
+            _moved = moved;
             _proc = OnMouse;
             _hook = SetWindowsHookEx(WH_MOUSE, _proc, IntPtr.Zero, GetCurrentThreadId());
             if (_hook == IntPtr.Zero)
@@ -47,22 +53,27 @@ namespace Stickies.Revit.Overlay
                 if (code == HC_ACTION)
                 {
                     var msg = message.ToInt32();
-                    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_LBUTTONUP)
+                    if (msg == WM_MOUSEMOVE)
+                    {
+                        _moved();
+                    }
+                    else if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_LBUTTONUP)
                     {
                         var info = (MOUSEHOOKSTRUCT)Marshal.PtrToStructure(data, typeof(MOUSEHOOKSTRUCT));
                         if (msg != WM_LBUTTONUP)
                         {
                             // A double click arrives as WM_LBUTTONDBLCLK in place of the second press.
-                            _pressed = _isTarget(info.pt.X, info.pt.Y);
+                            _pressed = _hitTest(info.pt.X, info.pt.Y, info.hwnd);
                             _downX = info.pt.X;
                             _downY = info.pt.Y;
-                            if (_pressed) return (IntPtr)1; // ours: Revit does not see it
+                            if (_pressed != null) return (IntPtr)1; // ours: Revit does not see it
                         }
-                        else if (_pressed)
+                        else if (_pressed != null)
                         {
-                            _pressed = false;
+                            var pressed = _pressed;
+                            _pressed = null;
                             if (Math.Abs(info.pt.X - _downX) <= ClickTolerance && Math.Abs(info.pt.Y - _downY) <= ClickTolerance)
-                                _clicked(_downX, _downY);
+                                _clicked(pressed);
                             return (IntPtr)1;
                         }
                     }
@@ -70,7 +81,7 @@ namespace Stickies.Revit.Overlay
             }
             catch (Exception ex)
             {
-                _pressed = false;
+                _pressed = null;
                 AppLog.Error("Mouse hook", ex);
             }
             return CallNextHookEx(_hook, code, message, data);

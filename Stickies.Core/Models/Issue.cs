@@ -38,6 +38,9 @@ namespace Stickies.Core.Models
         public string ResolvedBy { get; set; }
         public DateTimeOffset? ResolvedAt { get; set; }
 
+        /// <summary>The model the issue was made in. Null in files written before 0.3.</summary>
+        public IssueModel Model { get; set; }
+
         public IssueLocation Location { get; set; }
         public IssueView View { get; set; }
         public List<IssueComment> Comments { get; set; } = new List<IssueComment>();
@@ -47,6 +50,36 @@ namespace Stickies.Core.Models
 
         /// <summary>Read from an archive file (set when loading, never stored). Saving it again puts it back in active/.</summary>
         [JsonIgnore] public bool IsArchived { get; set; }
+
+        /// <summary>Made in another model that keeps its issues in the same folder (set when loading, never stored).</summary>
+        [JsonIgnore] public bool IsOtherModel { get; set; }
+    }
+
+    /// <summary>
+    /// A model, as written in its issues. Several models can share one Stickies folder (P123_EN.rvt and P123_EL.rvt in one
+    /// project folder), and models made from one template have the same <see cref="Guid"/>, so the name counts too.
+    /// </summary>
+    public class IssueModel
+    {
+        /// <summary>The model's ProjectInformation.UniqueId (as in project.json).</summary>
+        public string Guid { get; set; }
+
+        /// <summary>The model's file name without .rvt (the central file for workshared models).</summary>
+        public string Name { get; set; }
+
+        /// <summary>
+        /// Whether an issue belongs to another model than the open one. When in doubt the answer is no, so issues are
+        /// never lost from sight: an issue without a model shows everywhere, and one with the same guid but another name
+        /// belongs elsewhere only when a model with that name still exists next to the open one
+        /// (<paramref name="siblingExists"/>); otherwise the file was simply renamed.
+        /// </summary>
+        public static bool IsOther(IssueModel issue, IssueModel open, Func<string, bool> siblingExists)
+        {
+            if (issue == null || open == null || string.IsNullOrEmpty(issue.Guid) || string.IsNullOrEmpty(open.Guid)) return false;
+            if (!string.Equals(issue.Guid, open.Guid, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.IsNullOrEmpty(issue.Name) || string.Equals(issue.Name, open.Name, StringComparison.OrdinalIgnoreCase)) return false;
+            return siblingExists != null && siblingExists(issue.Name);
+        }
     }
 
     public class IssueLocation

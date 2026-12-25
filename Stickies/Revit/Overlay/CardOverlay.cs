@@ -59,7 +59,7 @@ namespace Stickies.Revit.Overlay
             new Dictionary<string, KeyValuePair<MarkerInfo, FrameworkElement>>();
         private Window _window;
         private Canvas _canvas;
-        private bool _enabled;
+        private bool _enabled, _failed;
         private volatile List<KeyValuePair<string, Rect>> _hitRects = new List<KeyValuePair<string, Rect>>();
 
         public CardOverlay(Func<CardFrame> frame, IntPtr owner)
@@ -68,12 +68,16 @@ namespace Stickies.Revit.Overlay
             _owner = owner;
         }
 
-        /// <summary>On while markers and cards are both switched on.</summary>
+        /// <summary>
+        /// On only while the active view has a card to show: following the markers makes WPF render every frame, which
+        /// costs processor time even when nothing is on screen.
+        /// </summary>
         public bool Enabled
         {
             get => _enabled;
             set
             {
+                if (value && _failed) return;
                 if (_enabled == value) return;
                 _enabled = value;
                 if (value) CompositionTarget.Rendering += OnRendering;
@@ -84,6 +88,9 @@ namespace Stickies.Revit.Overlay
                 }
             }
         }
+
+        /// <summary>The user switched markers or cards on or off: try again after a failure.</summary>
+        public void Retry() => _failed = false;
 
         /// <summary>The issue whose card is under a screen point (physical pixels), or null.</summary>
         public string HitTest(int x, int y)
@@ -109,6 +116,7 @@ namespace Stickies.Revit.Overlay
             }
             catch (Exception ex)
             {
+                _failed = true;
                 Enabled = false;
                 AppLog.Error("Showing sticky-note cards failed; cards are off until switched on again", ex);
             }

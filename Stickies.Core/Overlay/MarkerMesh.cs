@@ -23,15 +23,22 @@ namespace Stickies.Core.Overlay
 
     /// <summary>
     /// Builds marker geometry as plain coloured triangles: a ring, a disc in the status colour and the issue number in
-    /// seven-segment digits (DirectContext3D cannot draw text). Shapes are laid out in screen pixels around the marker
-    /// centre; the caller's <c>toWorld(xPx, yPx, layer)</c> places them in the view, so the marker keeps its on-screen
-    /// size at any zoom. Layer 0 is the ring (furthest from the viewer), 1 the disc, 2 the digits (nearest).
+    /// seven-segment digits (DirectContext3D cannot draw text). The disc sits up and to the right of the issue's point
+    /// (see <see cref="DiscOffset"/>), joined to it by a short line with a dot at the point, so whatever the issue is
+    /// about stays visible and can still be clicked. Shapes are laid out in screen pixels around the issue's point; the
+    /// caller's <c>toWorld(xPx, yPx, layer)</c> places them in the view, so the marker keeps its on-screen size at any
+    /// zoom. Layer 0 is the ring (furthest from the viewer), 1 the line and disc, 2 the digits (nearest).
     /// </summary>
     public sealed class MarkerMesh
     {
         public const double Radius = 11;
         public const double SelectedRadius = 14;
         public const double RingWidth = 2;
+
+        /// <summary>Clear distance between the issue's point and the edge of its (unselected) disc.</summary>
+        public const double Clearance = 16;
+        public const double DotRadius = 2.5;
+        private const double LineWidth = 2, OutlineWidth = 1;
         private const int DiscSegments = 28;
         private const double DigitHeight = 10, DigitWidth = 5.6, DigitStroke = 1.6, DigitGap = 2.4;
 
@@ -58,13 +65,27 @@ namespace Stickies.Core.Overlay
             return Math.Max(selected ? SelectedRadius : Radius, textHalf);
         }
 
+        /// <summary>
+        /// How far right and how far up of the issue's point the disc's centre is, in pixels. The same for a selected
+        /// marker, so it does not jump when it is clicked.
+        /// </summary>
+        public static double DiscOffset(int? number) => (RadiusFor(number, false) + Clearance) / Math.Sqrt(2);
+
         public void AddMarker(int? number, byte[] rgb, bool selected, Func<double, double, int, V3> toWorld)
         {
             var radius = RadiusFor(number, selected);
             var ring = selected ? new byte[] { 0xFF, 0xFF, 0xFF } : new byte[] { 0x1E, 0x1E, 0x20 };
-            AddDisc(radius + (selected ? RingWidth + 1 : RingWidth), ring, 0, toWorld);
-            AddDisc(radius, rgb, 1, toWorld);
-            if (number.HasValue) AddNumber(number.Value.ToString(CultureInfo.InvariantCulture), selected ? 1.2 : 1.0, toWorld);
+            var offset = DiscOffset(number);
+            Func<double, double, int, V3> atDisc = (x, y, layer) => toWorld(x + offset, y + offset, layer);
+
+            AddDisc(DotRadius + OutlineWidth, ring, 0, toWorld);
+            AddDisc(DotRadius, rgb, 1, toWorld);
+            AddStroke(0, 0, offset, offset, LineWidth + 2 * OutlineWidth, ring, 0, toWorld);
+            AddStroke(0, 0, offset, offset, LineWidth, rgb, 1, toWorld);
+
+            AddDisc(radius + (selected ? RingWidth + 1 : RingWidth), ring, 0, atDisc);
+            AddDisc(radius, rgb, 1, atDisc);
+            if (number.HasValue) AddNumber(number.Value.ToString(CultureInfo.InvariantCulture), selected ? 1.2 : 1.0, atDisc);
         }
 
         /// <summary>Width of the number in pixels: digits are <see cref="DigitWidth"/> wide, a one is one stroke wide.</summary>
@@ -100,21 +121,21 @@ namespace Stickies.Core.Overlay
                 if (ch == '1')
                 {
                     // A narrow one, as on real seven-segment displays: a full-width cell would look like a gap.
-                    AddStroke(x0 + stroke / 2, y0, x0 + stroke / 2, y0 + h, stroke, white, toWorld);
+                    AddStroke(x0 + stroke / 2, y0, x0 + stroke / 2, y0 + h, stroke, white, 2, toWorld);
                     x0 += stroke + gap;
                     continue;
                 }
                 foreach (var s in Digits[ch - '0'])
                 {
                     var seg = Segments[s - 'a'];
-                    AddStroke(x0 + seg[0] * w, y0 + seg[1] * h, x0 + seg[2] * w, y0 + seg[3] * h, stroke, white, toWorld);
+                    AddStroke(x0 + seg[0] * w, y0 + seg[1] * h, x0 + seg[2] * w, y0 + seg[3] * h, stroke, white, 2, toWorld);
                 }
                 x0 += w + gap;
             }
         }
 
         /// <summary>A straight stroke with square ends (half the stroke past each end, so joints close).</summary>
-        private void AddStroke(double x1, double y1, double x2, double y2, double stroke, byte[] rgb, Func<double, double, int, V3> toWorld)
+        private void AddStroke(double x1, double y1, double x2, double y2, double stroke, byte[] rgb, int layer, Func<double, double, int, V3> toWorld)
         {
             var dx = x2 - x1;
             var dy = y2 - y1;
@@ -125,10 +146,10 @@ namespace Stickies.Core.Overlay
             var half = stroke / 2;
             double ex = dx * half, ey = dy * half; // along
             double nx = -dy * half, ny = dx * half; // across
-            var a = Add(toWorld(x1 - ex + nx, y1 - ey + ny, 2), rgb);
-            var b = Add(toWorld(x1 - ex - nx, y1 - ey - ny, 2), rgb);
-            var c = Add(toWorld(x2 + ex - nx, y2 + ey - ny, 2), rgb);
-            var d = Add(toWorld(x2 + ex + nx, y2 + ey + ny, 2), rgb);
+            var a = Add(toWorld(x1 - ex + nx, y1 - ey + ny, layer), rgb);
+            var b = Add(toWorld(x1 - ex - nx, y1 - ey - ny, layer), rgb);
+            var c = Add(toWorld(x2 + ex - nx, y2 + ey - ny, layer), rgb);
+            var d = Add(toWorld(x2 + ex + nx, y2 + ey + ny, layer), rgb);
             Triangle(a, b, c);
             Triangle(a, c, d);
         }

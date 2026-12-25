@@ -47,7 +47,8 @@ namespace Stickies.Session
         private SessionState _state = SessionState.NoModel;
         private ActiveModel _model;
         private LocalSettings _settings;
-        private IReadOnlyList<Issue> _issues = new Issue[0];
+        private string _settingsKey;
+        private IReadOnlyList<Issue> _all = new Issue[0], _issues = new Issue[0];
         private IReadOnlyList<SkippedFile> _skipped = new SkippedFile[0];
         private string _error;
 
@@ -66,7 +67,12 @@ namespace Stickies.Session
         public ActiveModel Model => _model;
         public IssueStore Store => _store;
         public LocalSettings Settings => _settings;
+
+        /// <summary>The issues to show: this model's, and with <see cref="ShowOtherModels"/> also those of other models in the folder.</summary>
         public IReadOnlyList<Issue> Issues => _issues;
+
+        /// <summary>Every issue in the folder (numbers run through all of them).</summary>
+        public IReadOnlyList<Issue> AllIssues => _all;
         public IReadOnlyList<SkippedFile> Skipped => _skipped;
 
         public string ModelTitle => _model?.Title;
@@ -89,14 +95,69 @@ namespace Stickies.Session
             : _skipped.Count + " files were skipped (sync conflict copies or unreadable)";
         public string SkippedDetails => string.Join(Environment.NewLine, _skipped.Select(s => Path.GetFileName(s.Path) + " – " + s.Reason));
 
+        // ------------------------------------------------------------------ other models in the same folder
+
+        /// <summary>The open model, as written in new issues.</summary>
+        public IssueModel CurrentModel => _model == null ? null : new IssueModel { Guid = _model.ModelGuid, Name = _model.Name };
+
+        /// <summary>"2 issues here belong to another model: P123_EL", or null when every issue is this model's.</summary>
+        public string OtherModelsText
+        {
+            get
+            {
+                var others = _all.Where(i => i.IsOtherModel).ToList();
+                if (others.Count == 0) return null;
+                var names = others.Select(i => i.Model?.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList();
+                return (others.Count == 1 ? "1 issue in this folder belongs" : others.Count + " issues in this folder belong") + " to " +
+                       (names.Count == 1 ? "another model: " + names[0] : names.Count == 0 ? "another model" : "other models: " + string.Join(", ", names));
+            }
+        }
+
+        public bool ShowOtherModels
+        {
+            get => _settings?.ShowOtherModels ?? false;
+            set
+            {
+                if (_settings == null || _settings.ShowOtherModels == value) return;
+                _settings.ShowOtherModels = value;
+                SaveSettings();
+                SetIssues(_all);
+                RefreshAll();
+                IssuesChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private void SetIssues(IReadOnlyList<Issue> all)
+        {
+            _all = all;
+            _issues = ShowOtherModels ? all : all.Where(i => !i.IsOtherModel).ToList();
+        }
+
+        private static void MarkOtherModels(IEnumerable<Issue> issues, IssueModel open, string modelPath)
+        {
+            var folder = string.IsNullOrEmpty(modelPath) ? null : Path.GetDirectoryName(modelPath);
+            var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var issue in issues)
+                issue.IsOtherModel = IssueModel.IsOther(issue.Model, open, name =>
+                {
+                    if (folder == null) return false;
+                    if (!known.TryGetValue(name, out var exists)) known[name] = exists = File.Exists(Path.Combine(folder, Path.GetFileName(name) + ".rvt"));
+                    return exists;
+                });
+        }
+
         // ------------------------------------------------------------------ model
 
         /// <summary>The active document changed (null = none).</summary>
         public void SetModel(ActiveModel model)
         {
             Disconnect();
+            // The first save of a new model: the folder chosen while it had no file stays its folder.
+            var firstSave = model != null && model.SavedAs && _model != null && string.IsNullOrWhiteSpace(_model.Location) ? _settings : null;
             _model = model;
             _settings = null;
+            _settingsKey = null;
             _error = null;
 
             if (model == null) State = SessionState.NoModel;
@@ -104,7 +165,7 @@ namespace Stickies.Session
             else if (string.IsNullOrWhiteSpace(model.ModelGuid)) Fail("This model has no project information to identify it.");
             else
             {
-                _settings = _settingsStore.Load(model.ModelGuid);
+                LoadSettings(model, firstSave);
                 ApplyOverlaySetting();
 
                 var root = MarkupFolder.Resolve(_settings.MarkupFolder, model.ModelPath);
@@ -118,6 +179,54 @@ namespace Stickies.Session
                 else Connect(root);
             }
             RefreshAll(); // the state may be unchanged while the model and folder are not
+        }
+
+        /// <summary>
+        /// This user's settings for the project. Up to 0.2 they were kept by the model's guid alone, which every project
+        /// made from the same template shares: such settings are still used, but the folder in them only when it is
+        /// certainly this project's. Otherwise the user is asked for the folder once more.
+        /// </summary>
+        private void LoadSettings(ActiveModel model, LocalSettings firstSave)
+        {
+            _settingsKey = LocalSettingsStore.KeyFor(model.ModelGuid, model.Location);
+            if (firstSave != null)
+            {
+                _settings = firstSave;
+                SaveSettings();
+            }
+            else if (_settingsStore.Exists(_settingsKey)) _settings = _settingsStore.Load(_settingsKey);
+            else
+            {
+                _settings = _settingsStore.Load(model.ModelGuid);
+                if (_settings.MarkupFolder != null)
+                {
+                    if (WasSetUpFor(model, _settings.MarkupFolder)) SaveSettings();
+                    else
+                    {
+                        AppLog.Info("Not using " + _settings.MarkupFolder + ": it may belong to another project from the same template.");
+                        _settings.MarkupFolder = null;
+                    }
+                }
+            }
+            // A model that was never saved cannot be told apart from the next one made from the same template.
+            if (string.IsNullOrWhiteSpace(model.Location)) _settings.MarkupFolder = null;
+        }
+
+        private static bool WasSetUpFor(ActiveModel model, string rememberedFolder)
+        {
+            try
+            {
+                var root = MarkupFolder.Resolve(rememberedFolder, null);
+                var project = root == null ? null : new IssueStore(new MarkupFolder(root)).ReadProject();
+                return project != null && project.ModelGuid == model.ModelGuid &&
+                       (string.Equals(project.ProjectName, model.Title, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(project.ProjectName, model.Name, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Checking the remembered Stickies folder failed: " + ex.Message);
+                return false;
+            }
         }
 
         /// <summary>Creates <c>_stickies</c> next to the model (central) file and uses it.</summary>
@@ -182,7 +291,7 @@ namespace Stickies.Session
             _watcher?.Dispose();
             _watcher = null;
             _store = null;
-            _issues = new Issue[0];
+            _all = _issues = new Issue[0];
             _skipped = new SkippedFile[0];
         }
 
@@ -192,7 +301,14 @@ namespace Stickies.Session
             var store = _store;
             if (store == null) return;
             var generation = ++_loadGeneration;
-            Task.Run(() => store.LoadAll()).ContinueWith(t => _dispatcher.BeginInvoke(new Action(() =>
+            var open = CurrentModel;
+            var modelPath = _model?.ModelPath;
+            Task.Run(() =>
+            {
+                var loaded = store.LoadAll();
+                MarkOtherModels(loaded.Issues, open, modelPath);
+                return loaded;
+            }).ContinueWith(t => _dispatcher.BeginInvoke(new Action(() =>
             {
                 if (generation != _loadGeneration) return; // a newer load or another model took over
                 if (t.IsFaulted)
@@ -200,7 +316,7 @@ namespace Stickies.Session
                     AppLog.Error("Loading issues failed", t.Exception?.GetBaseException());
                     return;
                 }
-                _issues = t.Result.Issues;
+                SetIssues(t.Result.Issues);
                 _skipped = t.Result.Skipped;
                 foreach (var s in _skipped) AppLog.Warn("Skipped " + s.Path + ": " + s.Reason);
                 RefreshAll();
@@ -218,7 +334,8 @@ namespace Stickies.Session
             var outcome = await Task.Run(() => store.Save(issue, expectedModified));
             if (outcome == SaveOutcome.Saved && ReferenceEquals(store, _store))
             {
-                _issues = _issues.Where(i => i.Id != issue.Id).Concat(new[] { issue }).ToList();
+                issue.IsOtherModel = _all.Any(i => i.Id == issue.Id && i.IsOtherModel);
+                SetIssues(_all.Where(i => i.Id != issue.Id).Concat(new[] { issue }).ToList());
                 RefreshAll();
                 IssuesChanged?.Invoke(this, EventArgs.Empty);
             }
@@ -229,7 +346,13 @@ namespace Stickies.Session
         public Task<Issue> LoadLatestAsync(string id)
         {
             var store = _store;
-            return store == null ? Task.FromResult<Issue>(null) : Task.Run(() => store.Load(id));
+            var isOther = _all.Any(i => i.Id == id && i.IsOtherModel);
+            return store == null ? Task.FromResult<Issue>(null) : Task.Run(() =>
+            {
+                var issue = store.Load(id);
+                if (issue != null) issue.IsOtherModel = isOther;
+                return issue;
+            });
         }
 
         // ------------------------------------------------------------------ archiving
@@ -294,8 +417,8 @@ namespace Stickies.Session
 
         public void SaveSettings()
         {
-            if (_settings == null || _model?.ModelGuid == null) return;
-            try { _settingsStore.Save(_model.ModelGuid, _settings); }
+            if (_settings == null || _settingsKey == null) return;
+            try { _settingsStore.Save(_settingsKey, _settings); }
             catch (Exception ex) { AppLog.Error("Saving local settings failed", ex); }
         }
 
