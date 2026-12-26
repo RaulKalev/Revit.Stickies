@@ -55,7 +55,8 @@ namespace Stickies.UI.ViewModels
         private readonly IRevitHost _host;
         private readonly string _me;
         private readonly Func<DateTimeOffset> _clock;
-        private readonly Action<IssueEditorViewModel> _saved;
+        private readonly Action<IssueEditorViewModel, bool> _saved;
+        private readonly Action<IssueEditorViewModel> _discarded;
 
         private Issue _original;
         private bool _isNew;
@@ -66,14 +67,17 @@ namespace Stickies.UI.ViewModels
         private bool _bannerIsError, _hasConflict;
         private TargetState _target;
 
+        /// <param name="saved">After every change that reached the file; true when that added the issue.</param>
+        /// <param name="discarded">The user threw a new issue away.</param>
         public IssueEditorViewModel(Issue issue, bool isNew, MarkupSession session, IRevitHost host, string me,
-            Func<DateTimeOffset> clock, Action<IssueEditorViewModel> saved)
+            Func<DateTimeOffset> clock, Action<IssueEditorViewModel, bool> saved, Action<IssueEditorViewModel> discarded)
         {
             _session = session;
             _host = host;
             _me = me;
             _clock = clock;
             _saved = saved;
+            _discarded = discarded;
             _original = issue;
             _isNew = isNew;
 
@@ -122,8 +126,12 @@ namespace Stickies.UI.ViewModels
         public bool IsNormal { get => _priority == IssuePriority.Normal; set { if (value) Priority = IssuePriority.Normal; } }
         public bool IsHigh { get => _priority == IssuePriority.High; set { if (value) Priority = IssuePriority.High; } }
 
-        public bool IsDirty =>
-            _isNew ||
+        public bool IsDirty => _isNew || FieldsDiffer;
+
+        /// <summary>The user typed or chose something that is not in the file yet, an unposted comment included.</summary>
+        public bool HasUnsaved => FieldsDiffer || !string.IsNullOrWhiteSpace(_newComment);
+
+        private bool FieldsDiffer =>
             Norm(_title) != Norm(_original.Title) || Norm(_body) != Norm(_original.Body) ||
             Norm(_assignee) != Norm(_original.Assignee) || _priority != _original.Priority;
 
@@ -148,6 +156,9 @@ namespace Stickies.UI.ViewModels
 
         public string ViewText => _original.View == null ? null : _original.View.Name + " · " + Display.ViewType(_original.View.Type);
         public string ElementText => _original.Location?.ElementCategory;
+
+        /// <summary>"Added in P123_EL" for an issue of another model that shares the folder.</summary>
+        public string OtherModelText => _original.IsOtherModel ? Display.OtherModel(_original) : null;
 
         public IReadOnlyList<StatusActionViewModel> StatusActions =>
             _isNew ? new List<StatusActionViewModel>() :
@@ -174,6 +185,7 @@ namespace Stickies.UI.ViewModels
         }
 
         public string TargetText =>
+            _original.IsOtherModel ? null : // its view and element are in the other model
             _target.HasFlag(TargetState.ViewMissing) ? "The saved view no longer exists." :
             _target.HasFlag(TargetState.ElementMissing) ? "The element this issue is about no longer exists." : null;
 
@@ -189,16 +201,22 @@ namespace Stickies.UI.ViewModels
         private async Task SaveAsync()
         {
             var wasNew = _isNew;
-            await CommitAsync(i => IssueWorkflow.Edit(i, _title, _body, _priority, _assignee, _clock()));
-            if (wasNew && !_isNew) _saved?.Invoke(this);
+            // An unfinished issue may have waited a while: someone else can have used its number by now.
+            if (wasNew && _session.AllIssues.Any(i => i.Number == _original.Number)) _original.Number = IssueNumbers.Next(_session.AllIssues);
+            if (await CommitAsync(i => IssueWorkflow.Edit(i, _title, _body, _priority, _assignee, _clock()))) _saved?.Invoke(this, wasNew);
         }
 
-        private Task SetStatusAsync(IssueStatus status) => CommitAsync(i => IssueWorkflow.SetStatus(i, status, _me, _clock()));
+        private async Task SetStatusAsync(IssueStatus status)
+        {
+            if (await CommitAsync(i => IssueWorkflow.SetStatus(i, status, _me, _clock()))) _saved?.Invoke(this, false);
+        }
 
         private async Task AddCommentAsync()
         {
             var text = _newComment;
-            if (await CommitAsync(i => IssueWorkflow.AddComment(i, _me, text, _clock()))) NewComment = null;
+            if (!await CommitAsync(i => IssueWorkflow.AddComment(i, _me, text, _clock()))) return;
+            if (_newComment == text) NewComment = null;
+            _saved?.Invoke(this, false);
         }
 
         /// <summary>Applies one change to a copy of the stored issue and saves it. Returns true when saved.</summary>
@@ -223,11 +241,10 @@ namespace Stickies.UI.ViewModels
                     return false;
                 }
 
-                var keepTyped = !_isNew && IsDirty;
                 _original = working;
                 _isNew = false;
                 ClearBanner();
-                if (keepTyped) RefreshDetails(); // unsaved field edits stay in the form
+                if (IsDirty) RefreshDetails(); // field edits that were not part of this save stay in the form
                 else LoadFields();
                 return true;
             }
@@ -245,7 +262,7 @@ namespace Stickies.UI.ViewModels
 
         private void Revert()
         {
-            if (_isNew) { _saved?.Invoke(null); return; } // discard the new issue
+            if (_isNew) { _discarded?.Invoke(this); return; }
             LoadFields();
         }
 
@@ -271,7 +288,8 @@ namespace Stickies.UI.ViewModels
             _host.OpenView(_original, result =>
             {
                 Target = result.Target;
-                if (result.Message != null) ShowBanner(result.Message, !result.Opened);
+                var message = Display.OpenViewMessage(_original, result);
+                if (message != null) ShowBanner(message, !result.Opened);
                 else if (Banner != null && !HasConflict) ClearBanner();
             });
         }

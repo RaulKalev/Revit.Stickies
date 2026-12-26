@@ -9,30 +9,7 @@ using Stickies.Infrastructure;
 
 namespace Stickies.Revit.Overlay
 {
-    /// <summary>A marker as placed in one view: its point in feet and how it looks.</summary>
-    internal sealed class PlacedMarker
-    {
-        public PlacedMarker(string issueId, int? number, V3 pointFeet, byte[] rgb, bool selected, MarkerInfo info = null)
-        {
-            Info = info;
-            IssueId = issueId;
-            Number = number;
-            PointFeet = pointFeet;
-            Rgb = rgb;
-            Selected = selected;
-        }
-
-        public string IssueId { get; }
-        public int? Number { get; }
-        public V3 PointFeet { get; }
-        public byte[] Rgb { get; }
-        public bool Selected { get; }
-
-        /// <summary>The issue behind the marker (card text, the view it was created in).</summary>
-        public MarkerInfo Info { get; }
-    }
-
-    /// <summary>Where markers landed in a view's last drawing, in pixels of that view (y down).</summary>
+    /// <summary>Where marker discs landed in a view's last drawing, in pixels of that view (y down).</summary>
     internal sealed class ViewProjection
     {
         public ViewProjection(double width, double height, IReadOnlyDictionary<string, Point2> points)
@@ -178,11 +155,12 @@ namespace Stickies.Revit.Overlay
                     var d = rel.Dot(dir);
                     if (perspective && d <= near) continue; // behind the camera
 
-                    // Screen position (pixels of this view, y down) for the sticky-note cards.
+                    // Screen position of the disc (pixels of this view, y down) for the sticky-note cards.
                     var k = perspective ? targetDistance / d : 1;
+                    var offset = MarkerMesh.DiscOffset(m.Number);
                     points[m.IssueId] = new Point2(
-                        widthPx / 2 + (rel.Dot(right) * k - camera.HorizontalOffset) / feetPerPixel,
-                        heightPx / 2 - (rel.Dot(up) * k - camera.VerticalOffset) / feetPerPixel);
+                        widthPx / 2 + (rel.Dot(right) * k - camera.HorizontalOffset) / feetPerPixel + offset,
+                        heightPx / 2 - (rel.Dot(up) * k - camera.VerticalOffset) / feetPerPixel - offset);
 
                     // At the issue's own point, nudged toward the viewer so the surface it sits on does not cover it.
                     // (Revit clips overlay graphics to what the view shows, so the marker must stay near its point.)

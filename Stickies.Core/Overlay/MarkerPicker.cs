@@ -53,16 +53,20 @@ namespace Stickies.Core.Overlay
 
     public sealed class PickCandidate
     {
-        public PickCandidate(string issueId, V3 point, double radiusPx)
+        public PickCandidate(string issueId, V3 point, double radiusPx, double offsetPx = 0)
         {
             IssueId = issueId;
             Point = point;
             RadiusPx = radiusPx;
+            OffsetPx = offsetPx;
         }
 
         public string IssueId { get; }
         public V3 Point { get; }
         public double RadiusPx { get; }
+
+        /// <summary>How far right and up of the point the disc is drawn (<see cref="MarkerMesh.DiscOffset"/>).</summary>
+        public double OffsetPx { get; }
     }
 
     public static class MarkerPicker
@@ -70,7 +74,7 @@ namespace Stickies.Core.Overlay
         /// <summary>Extra pixels around a marker that still count as a hit.</summary>
         public const double Slop = 3;
 
-        /// <summary>The issue whose marker is under the screen point (the nearest one when markers overlap), or null.</summary>
+        /// <summary>The issue whose marker disc is under the screen point (the nearest one when they overlap), or null.</summary>
         public static string Hit(ViewMapping mapping, IEnumerable<PickCandidate> candidates, int x, int y)
         {
             if (mapping == null || !mapping.Contains(x, y)) return null;
@@ -79,6 +83,8 @@ namespace Stickies.Core.Overlay
             foreach (var c in candidates)
             {
                 if (!mapping.TryToScreen(c.Point, out var mx, out var my)) continue;
+                mx += c.OffsetPx;
+                my -= c.OffsetPx; // screen y points down
                 var d = Math.Sqrt((mx - x) * (mx - x) + (my - y) * (my - y));
                 if (d <= c.RadiusPx + Slop && d < bestDistance)
                 {

@@ -83,7 +83,8 @@ namespace Stickies.UiHarness
             {
                 var card = Stickies.UI.StickyCard.Build(notes[i]);
                 card.Measure(new Size(Stickies.UI.StickyCard.MaxCardWidth, double.PositiveInfinity));
-                var at = Stickies.UI.StickyCard.Place(anchors[i].X, anchors[i].Y, card.DesiredSize, w, h);
+                var offset = MarkerMesh.DiscOffset(notes[i].Number); // cards go next to the disc
+                var at = Stickies.UI.StickyCard.Place(anchors[i].X + offset, anchors[i].Y - offset, card.DesiredSize, w, h);
                 System.Windows.Controls.Canvas.SetLeft(card, at.X);
                 System.Windows.Controls.Canvas.SetTop(card, at.Y);
                 canvas.Children.Add(card);

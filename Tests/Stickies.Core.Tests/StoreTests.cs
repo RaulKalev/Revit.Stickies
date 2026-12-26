@@ -242,6 +242,26 @@ namespace Stickies.Core.Tests
         }
 
         [Fact]
+        public void Projects_from_one_template_have_their_own_settings()
+        {
+            const string guid = "guid-of-the-template";
+            var a = LocalSettingsStore.KeyFor(guid, @"D:\Dropbox\P123\P123_EN.rvt");
+            Assert.NotEqual(a, LocalSettingsStore.KeyFor(guid, @"D:\Dropbox\P124\P124_EN.rvt"));
+            Assert.Equal(a, LocalSettingsStore.KeyFor(guid, "d:/dropbox/p123/p123_en.rvt")); // Windows paths ignore case
+            Assert.NotEqual(a, LocalSettingsStore.KeyFor("another-guid", @"D:\Dropbox\P123\P123_EN.rvt"));
+            Assert.NotEqual(a, LocalSettingsStore.KeyFor(guid, null)); // never saved
+
+            using (var dir = new TempDir())
+            {
+                var store = new LocalSettingsStore(dir.Path);
+                Assert.False(store.Exists(a));
+                store.Save(a, new LocalSettings { MarkupFolder = @"D:\x\_stickies", ShowOtherModels = true });
+                Assert.True(store.Exists(a));
+                Assert.True(store.Load(a).ShowOtherModels);
+            }
+        }
+
+        [Fact]
         public void Watcher_reports_a_burst_of_changes_once()
         {
             using (var dir = new TempDir())

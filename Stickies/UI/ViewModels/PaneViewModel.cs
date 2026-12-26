@@ -58,7 +58,10 @@ namespace Stickies.UI.ViewModels
             AddIssueCommand = new RelayCommand(AddIssue, () => Session.IsConnected && !_isCapturing && (_editor == null || !_editor.IsNew));
             OpenViewCommand = new RelayCommand(p => OpenView(p as IssueRowViewModel ?? _selected), p => (p as IssueRowViewModel ?? _selected) != null);
             ClearFiltersCommand = new RelayCommand(ClearFilters, () => ActiveFilterCount > 0 || !string.IsNullOrEmpty(_search));
-            CloseEditorCommand = new RelayCommand(() => Selected = null);
+            CloseEditorCommand = new RelayCommand(CloseEditor);
+            ContinueDraftCommand = new RelayCommand(ContinueDraft, () => HasNewDraft);
+            DiscardDraftCommand = new RelayCommand(() => OnDiscarded(_drafts?.New), () => HasNewDraft);
+            ToggleOtherModelsCommand = new RelayCommand(() => Session.ShowOtherModels = !Session.ShowOtherModels);
             ToggleSortDirectionCommand = new RelayCommand(() => SortDescending = !SortDescending);
 
             Session.PropertyChanged += OnSessionPropertyChanged;
@@ -78,6 +81,9 @@ namespace Stickies.UI.ViewModels
         public ICommand OpenViewCommand { get; }
         public ICommand ClearFiltersCommand { get; }
         public ICommand CloseEditorCommand { get; }
+        public ICommand ContinueDraftCommand { get; }
+        public ICommand DiscardDraftCommand { get; }
+        public ICommand ToggleOtherModelsCommand { get; }
         public ICommand ToggleSortDirectionCommand { get; }
 
         public ObservableCollection<IssueRowViewModel> Rows { get; } = new ObservableCollection<IssueRowViewModel>();
@@ -102,14 +108,32 @@ namespace Stickies.UI.ViewModels
                 Feedback = null; // a new choice: the last message no longer applies
                 if (value == null)
                 {
-                    if (_editor != null && !_editor.IsNew) Editor = null;
+                    if (_editor != null && !_editor.IsNew) ShowEditor(null);
                 }
                 else if (_editor == null || _editor.Id != value.Id)
                 {
-                    Editor = NewEditor(value.Issue, false);
+                    OpenIssue(value.Issue);
                     Editor.Target = value.Target;
                 }
             }
+        }
+
+        private void OpenIssue(Issue issue)
+        {
+            if (_drafts != null && _drafts.Edited.TryGetValue(issue.Id, out var kept))
+            {
+                ShowEditor(kept);
+                kept.OnStoredChanged(issue); // a colleague may have changed it meanwhile
+            }
+            else ShowEditor(NewEditor(issue, false));
+        }
+
+        private void CloseEditor()
+        {
+            Feedback = null;
+            ShowEditor(null);
+            _selected = null;
+            OnPropertyChanged(nameof(Selected));
         }
 
         public IssueEditorViewModel Editor
@@ -131,11 +155,15 @@ namespace Stickies.UI.ViewModels
         public bool IsCapturing { get => _isCapturing; private set => Set(ref _isCapturing, value); }
 
         private IssueEditorViewModel NewEditor(Issue issue, bool isNew) =>
-            new IssueEditorViewModel(issue, isNew, Session, _host, Me, _clock, OnEditorSaved);
+            new IssueEditorViewModel(issue, isNew, Session, _host, Me, _clock, OnSaved, OnDiscarded);
 
-        private void OnEditorSaved(IssueEditorViewModel editor)
+        private void OnSaved(IssueEditorViewModel editor, bool added)
         {
-            if (editor == null) { Editor = null; return; } // a new issue was discarded
+            // The user may have moved on while the file was written: nothing to keep any more.
+            foreach (var drafts in _draftsByProject.Values) drafts.Forget(editor);
+            DraftsChanged();
+            if (!added || !ReferenceEquals(editor, _editor)) return;
+
             RebuildRows(checkTargets: false);
             var row = Rows.FirstOrDefault(r => r.Id == editor.Id);
             _selected = row;
@@ -143,10 +171,156 @@ namespace Stickies.UI.ViewModels
             Feedback = row == null ? "Issue added (hidden by the current filter)." : null;
         }
 
+        // ------------------------------------------------------------------ unfinished text
+
+        /// <summary>Text typed in one project but not saved. Kept until it is saved or discarded, or Revit closes.</summary>
+        private sealed class Drafts
+        {
+            /// <summary>The issue being added, while its form is not on screen.</summary>
+            public IssueEditorViewModel New;
+
+            /// <summary>Changed or commented issues whose form is not on screen, by id.</summary>
+            public readonly Dictionary<string, IssueEditorViewModel> Edited = new Dictionary<string, IssueEditorViewModel>();
+
+            /// <summary>The issue that was on screen when the user went to another project; shown again on return.</summary>
+            public string ReopenId;
+
+            /// <summary>Drops a form with nothing left to keep.</summary>
+            public void Forget(IssueEditorViewModel editor)
+            {
+                if (ReferenceEquals(New, editor) && !editor.IsNew) New = null;
+                if (Edited.TryGetValue(editor.Id, out var kept) && ReferenceEquals(kept, editor) && !editor.HasUnsaved) Edited.Remove(editor.Id);
+            }
+        }
+
+        private readonly Dictionary<string, Drafts> _draftsByProject = new Dictionary<string, Drafts>();
+        private Drafts _drafts; // the open project's
+        private string _projectKey;
+
+        /// <summary>A new issue was started and its form is not on screen.</summary>
+        public bool HasNewDraft => _drafts?.New != null && Session.IsConnected;
+
+        public string NewDraftText
+        {
+            get
+            {
+                var draft = _drafts?.New;
+                if (draft == null) return null;
+                var text = new[] { draft.Title, draft.Body }.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
+                return "Unfinished new issue" + (text == null ? "" : ": " + text.Trim());
+            }
+        }
+
+        /// <summary>
+        /// The one way to change what the form shows. Whatever was typed in the form it replaces is kept: a new issue
+        /// gets a line above the list, a changed one a pencil on its row, and opening it brings the text back.
+        /// </summary>
+        private void ShowEditor(IssueEditorViewModel next)
+        {
+            var before = _editor;
+            if (_drafts != null)
+            {
+                if (before != null && !ReferenceEquals(before, next))
+                {
+                    if (before.IsNew) _drafts.New = before;
+                    else if (before.HasUnsaved)
+                    {
+                        _drafts.Edited[before.Id] = before;
+                        Feedback = "The unsaved changes in " + (before.Original.Number.HasValue ? "#" + before.Original.Number : "\"" + before.Original.Title + "\"") +
+                                   " are kept. Open that issue again to save or undo them.";
+                    }
+                }
+                if (next != null)
+                {
+                    if (ReferenceEquals(_drafts.New, next)) _drafts.New = null;
+                    _drafts.Edited.Remove(next.Id);
+                    _drafts.ReopenId = null;
+                }
+            }
+            Editor = next;
+            DraftsChanged();
+        }
+
+        private void DraftsChanged()
+        {
+            foreach (var row in Rows) row.HasDraft = _drafts != null && _drafts.Edited.ContainsKey(row.Id);
+            OnPropertyChanged(nameof(HasNewDraft));
+            OnPropertyChanged(nameof(NewDraftText));
+        }
+
+        private void ContinueDraft()
+        {
+            var draft = _drafts?.New;
+            if (draft == null) return;
+            Feedback = null;
+            ShowEditor(draft);
+            _selected = null;
+            OnPropertyChanged(nameof(Selected));
+        }
+
+        private void OnDiscarded(IssueEditorViewModel editor)
+        {
+            if (editor == null) return;
+            foreach (var drafts in _draftsByProject.Values)
+                if (ReferenceEquals(drafts.New, editor)) drafts.New = null;
+            if (ReferenceEquals(_editor, editor)) Editor = null; // not ShowEditor: the text is not wanted
+            DraftsChanged();
+        }
+
+        /// <summary>Esc: closes the form. A new issue with nothing typed is dropped, anything else is kept.</summary>
+        public void CloseOrKeep()
+        {
+            if (_editor == null) return;
+            if (_editor.IsNew && !_editor.HasUnsaved) OnDiscarded(_editor);
+            else CloseEditor();
+        }
+
+        /// <summary>Another project, or this one again: puts the open form away and brings back what was open here.</summary>
+        private void SwitchDrafts()
+        {
+            if (_drafts != null && _editor != null && (_editor.IsNew || _editor.HasUnsaved)) _drafts.ReopenId = _editor.Id;
+            ShowEditor(null);
+
+            var model = Session.Model;
+            var key = model == null || model.IsFamily ? null : model.ProjectKey;
+            if (key != _projectKey && key != null && _projectKey != null && model.SavedAs && _drafts != null && !_draftsByProject.ContainsKey(key))
+            {
+                _draftsByProject.Remove(_projectKey); // Save As: still the same open model
+                _draftsByProject[key] = _drafts;
+            }
+            _projectKey = key;
+            if (key == null) _drafts = null;
+            else if (!_draftsByProject.TryGetValue(key, out _drafts)) _draftsByProject[key] = _drafts = new Drafts();
+        }
+
+        /// <summary>Shows the issue again that was being written when the user left this project.</summary>
+        private void ReopenDraft()
+        {
+            var id = _drafts?.ReopenId;
+            if (id == null || _editor != null || !Session.IsConnected) return;
+            if (_drafts.New?.Id == id) ShowEditor(_drafts.New);
+            else
+            {
+                var issue = Session.AllIssues.FirstOrDefault(i => i.Id == id);
+                if (issue == null && Session.AllIssues.Count == 0) return; // not loaded yet
+                _drafts.ReopenId = null;
+                if (issue == null) return;
+                OpenIssue(issue);
+                _selected = Rows.FirstOrDefault(r => r.Id == id);
+                OnPropertyChanged(nameof(Selected));
+            }
+        }
+
         // ------------------------------------------------------------------ add / open
 
         private void AddIssue()
         {
+            if (HasNewDraft)
+            {
+                ContinueDraft();
+                Feedback = "This issue is not finished yet. Add or discard it, then start the next one.";
+                return;
+            }
             IsCapturing = true;
             Feedback = "Click the spot for the new issue in the view (Esc cancels).";
             _host.CaptureNewIssue(result =>
@@ -157,8 +331,9 @@ namespace Stickies.UI.ViewModels
                 _selected = null;
                 OnPropertyChanged(nameof(Selected));
                 var issue = IssueWorkflow.Create(Me, _clock(), result.Location, result.View);
-                issue.Number = IssueNumbers.Next(Session.Issues);
-                Editor = NewEditor(issue, true);
+                issue.Number = IssueNumbers.Next(Session.AllIssues);
+                issue.Model = Session.CurrentModel;
+                ShowEditor(NewEditor(issue, true));
             });
         }
 
@@ -182,26 +357,26 @@ namespace Stickies.UI.ViewModels
         public void SelectIssue(string id)
         {
             var row = Rows.FirstOrDefault(r => r.Id == id);
-            if (row == null || (_editor != null && _editor.IsNew)) return;
-            Selected = row;
+            if (row != null) Selected = row;
         }
 
         /// <summary>A marker was double-clicked: open its view as it was when the issue was added.</summary>
         public void OpenIssueView(string id)
         {
             var row = Rows.FirstOrDefault(r => r.Id == id);
-            if (row != null && (_editor == null || !_editor.IsNew)) OpenView(row);
+            if (row != null) OpenView(row);
         }
 
         public void OpenView(IssueRowViewModel row)
         {
             if (row == null) return;
             Selected = row;
+            var kept = Feedback; // "the unsaved changes in ... are kept"
             _host.OpenView(row.Issue, result =>
             {
                 row.Target = result.Target;
                 if (_editor != null && _editor.Id == row.Id) _editor.Target = result.Target;
-                Feedback = result.Message;
+                Feedback = Display.OpenViewMessage(row.Issue, result) ?? kept;
             });
         }
 
@@ -367,7 +542,9 @@ namespace Stickies.UI.ViewModels
             OnPropertyChanged(nameof(Selected));
 
             if (_editor != null && !_editor.IsNew)
-                _editor.OnStoredChanged(Session.Issues.FirstOrDefault(i => i.Id == _editor.Id));
+                _editor.OnStoredChanged(Session.AllIssues.FirstOrDefault(i => i.Id == _editor.Id));
+            ReopenDraft();
+            DraftsChanged();
 
             OnPropertyChanged(nameof(HasRows));
             OnPropertyChanged(nameof(ShowNoIssues));
@@ -399,7 +576,7 @@ namespace Stickies.UI.ViewModels
             if (context != _context)
             {
                 _context = context;
-                Editor = null;
+                SwitchDrafts();
                 _selected = null;
                 _targets = new Dictionary<string, TargetState>();
                 Feedback = null;

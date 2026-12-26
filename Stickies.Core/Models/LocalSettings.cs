@@ -5,7 +5,7 @@ namespace Stickies.Core.Models
 {
     /// <summary>
     /// One user's settings for one project, stored on this machine only
-    /// (<c>%AppData%\Stickies\projects\&lt;modelGuid&gt;.json</c>). Never written to the shared folder.
+    /// (<c>%AppData%\Stickies\projects\</c>, see LocalSettingsStore). Never written to the shared folder.
     /// </summary>
     public class LocalSettings
     {
@@ -20,6 +20,9 @@ namespace Stickies.Core.Models
 
         /// <summary>Show each issue as a sticky-note card next to its marker (active view only).</summary>
         public bool ShowCards { get; set; }
+
+        /// <summary>Also list issues made in other models that share the folder.</summary>
+        public bool ShowOtherModels { get; set; }
 
         public IssueFilter Filter { get; set; } = new IssueFilter();
 

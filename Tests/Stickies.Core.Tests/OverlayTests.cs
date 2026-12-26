@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Stickies.Core.Issues;
 using Stickies.Core.Models;
@@ -38,8 +39,9 @@ namespace Stickies.Core.Tests
         {
             var mesh = new MarkerMesh();
             mesh.AddMarker(number, new byte[] { 1, 2, 3 }, false, Flat);
-            const int discTriangles = 2 * 28;
-            Assert.Equal(discTriangles + strokes * 2, mesh.TriangleCount);
+            const int discTriangles = 4 * 28; // the dot at the point and the disc, each with its ring
+            const int line = 2;               // from the dot to the disc, with its outline
+            Assert.Equal(discTriangles + (line + strokes) * 2, mesh.TriangleCount);
             Assert.All(mesh.Indices, i => Assert.InRange(i, 0, mesh.Vertices.Count - 1));
         }
 
@@ -61,12 +63,37 @@ namespace Stickies.Core.Tests
                 var mesh = new MarkerMesh();
                 mesh.AddMarker(n, new byte[] { 0, 0, 0 }, false, Flat);
                 var r = MarkerMesh.RadiusFor(n, false);
-                Assert.All(mesh.Vertices.Where(v => v.Position.Z == 2),
-                    v => Assert.True(Math.Sqrt(v.Position.X * v.Position.X + v.Position.Y * v.Position.Y) < r, n + " overflows"));
+                Assert.All(mesh.Vertices.Where(v => v.Position.Z == 2), v => Assert.True(FromDisc(v.Position, n) < r, n + " overflows"));
             }
             Assert.Equal(MarkerMesh.Radius, MarkerMesh.RadiusFor(7, false));
             Assert.True(MarkerMesh.RadiusFor(8888, false) > MarkerMesh.Radius);
             Assert.Equal(MarkerMesh.SelectedRadius, MarkerMesh.RadiusFor(7, true));
+        }
+
+        private static double FromDisc(V3 p, int? number)
+        {
+            var at = MarkerMesh.DiscOffset(number);
+            return Math.Sqrt((p.X - at) * (p.X - at) + (p.Y - at) * (p.Y - at));
+        }
+
+        [Fact]
+        public void The_disc_leaves_the_point_free_and_stays_put_when_selected()
+        {
+            foreach (var n in new int?[] { null, 1, 8888 })
+            {
+                var fromPoint = Math.Sqrt(2) * MarkerMesh.DiscOffset(n);
+                Assert.Equal(MarkerMesh.Clearance, fromPoint - MarkerMesh.RadiusFor(n, false), 6);
+                Assert.True(fromPoint - MarkerMesh.RadiusFor(n, true) - MarkerPicker.Slop > 5, "a click on the point must miss the disc");
+
+                foreach (var selected in new[] { false, true })
+                {
+                    var mesh = new MarkerMesh();
+                    mesh.AddMarker(n, new byte[] { 9, 9, 9 }, selected, Flat);
+                    var far = mesh.Vertices.Where(v => v.Position.Z == 1).Max(v => FromDisc(v.Position, n));
+                    Assert.Contains(mesh.Vertices, v => v.Position.Z == 1 && v.Position.X == 0 && v.Position.Y == 0); // the dot
+                    Assert.Equal(fromPoint + MarkerMesh.DotRadius, far, 1);
+                }
+            }
         }
 
         [Fact]
@@ -120,6 +147,63 @@ namespace Stickies.Core.Tests
             Assert.Equal("b", MarkerPicker.Hit(m, candidates, 715 + 13, 350)); // radius + slop
             Assert.Null(MarkerPicker.Hit(m, candidates, 715 + 15, 350));
             Assert.Null(MarkerPicker.Hit(m, candidates, 150, 350)); // outside the view
+        }
+
+        [Fact]
+        public void Pick_hits_the_drawn_disc_and_not_the_point_below_it()
+        {
+            var offset = MarkerMesh.DiscOffset(1);
+            var candidates = new[] { new PickCandidate("a", new V3(50, 25, 0), MarkerMesh.RadiusFor(1, false), offset) }; // point at (700, 350)
+            Assert.Null(MarkerPicker.Hit(Plan(), candidates, 700, 350));
+            Assert.Equal("a", MarkerPicker.Hit(Plan(), candidates, (int)(700 + offset), (int)(350 - offset))); // right and up
+            Assert.Null(MarkerPicker.Hit(Plan(), candidates, (int)(700 - offset), (int)(350 + offset)));
+        }
+
+        [Fact]
+        public void A_mouse_that_rested_without_an_idle_means_a_tool_is_running()
+        {
+            var guess = new ToolGuess();
+            Assert.False(guess.IsToolRunning(1000)); // nothing known: markers take their clicks
+
+            guess.MouseMoved(1000);
+            Assert.False(guess.IsToolRunning(1100)); // still moving, Revit had no chance to be idle
+            Assert.True(guess.IsToolRunning(1000 + ToolGuess.Rest));
+
+            guess.MouseMoved(1600); // the mouse rested before this move and Revit did not idle
+            Assert.True(guess.IsToolRunning(1610));
+
+            guess.Idle(); // the tool has ended
+            Assert.False(guess.IsToolRunning(9000));
+            guess.MouseMoved(9000);
+            guess.Idle();
+            Assert.False(guess.IsToolRunning(20000));
+        }
+
+        [Fact]
+        public void Tool_guess_survives_the_tick_counter_wrapping()
+        {
+            var guess = new ToolGuess();
+            guess.MouseMoved(int.MaxValue - 10);
+            Assert.False(guess.IsToolRunning(unchecked(int.MaxValue + 50)));
+            Assert.True(guess.IsToolRunning(unchecked(int.MaxValue + 400)));
+        }
+
+        [Fact]
+        public void A_view_is_redrawn_only_when_its_markers_look_different()
+        {
+            PlacedMarker Marker(int number, double x = 1, bool selected = false, byte red = 5) =>
+                new PlacedMarker("issue-" + number, number, new V3(x, 2, 3), new byte[] { red, 6, 7 }, selected);
+            Dictionary<long, IReadOnlyList<PlacedMarker>> Scene(params PlacedMarker[] markers) =>
+                new Dictionary<long, IReadOnlyList<PlacedMarker>> { [42] = markers };
+
+            Assert.True(MarkerScenes.LookSame(null, Scene(), 42)); // no markers before and after
+            Assert.True(MarkerScenes.LookSame(Scene(Marker(1)), Scene(Marker(1)), 42));
+            Assert.True(MarkerScenes.LookSame(Scene(Marker(1)), Scene(Marker(1), Marker(2)), 7)); // another view changed
+            Assert.False(MarkerScenes.LookSame(null, Scene(Marker(1)), 42));
+            Assert.False(MarkerScenes.LookSame(Scene(Marker(1)), Scene(Marker(1), Marker(2)), 42));
+            Assert.False(MarkerScenes.LookSame(Scene(Marker(1)), Scene(Marker(1, x: 1.5)), 42));
+            Assert.False(MarkerScenes.LookSame(Scene(Marker(1)), Scene(Marker(1, selected: true)), 42));
+            Assert.False(MarkerScenes.LookSame(Scene(Marker(1)), Scene(Marker(1, red: 200)), 42));
         }
 
         [Fact]

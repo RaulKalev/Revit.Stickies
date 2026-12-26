@@ -21,6 +21,10 @@ namespace Stickies.Revit.Overlay
     /// which draws it. A marker shows in the view its issue was created in. Issues created in a 3D view also show in other views
     /// that show their point: 3D views (inside the section box), plans (inside the view range and crop) and
     /// sections/elevations (inside the crop box). Clicking a marker in a plan, section, elevation or orthographic 3D view selects its issue in the pane.
+    /// Clicks meant for something else are left alone: in a dialog or palette over the view, or while a Revit tool runs.
+    ///
+    /// Revit redraws a view only when its markers really changed: in a big model a redraw is slow, and this class hears
+    /// about every change to the model.
     ///
     /// Printing and exporting never draw markers: DirectContext3D graphics are not part of the model, and drawing is
     /// also switched off from the start to the end of every print and export, in case a print path renders views.
@@ -36,6 +40,8 @@ namespace Stickies.Revit.Overlay
         private readonly MarkerServer _server = new MarkerServer();
         private readonly MouseHook _hook;
         private readonly CardOverlay _cards;
+        private readonly ToolGuess _tool = new ToolGuess();
+        private readonly IntPtr _mainWindow;
         private bool _registered, _dirty = true;
         private string _lastSummary;
 
@@ -60,8 +66,9 @@ namespace Stickies.Revit.Overlay
             c.DocumentPrinted += OnOutputFinished;
             c.FileExporting += OnOutputStarting;
             c.FileExported += OnOutputFinished;
-            _hook = new MouseHook((x, y) => HitAt(x, y) != null, OnClick);
-            _cards = new CardOverlay(BuildCardFrame, app.MainWindowHandle) { Enabled = overlay.IsVisible };
+            _mainWindow = app.MainWindowHandle;
+            _cards = new CardOverlay(BuildCardFrame, _mainWindow);
+            _hook = new MouseHook(HitTest, OnClick, () => _tool.MouseMoved(Environment.TickCount));
         }
 
         public event Action<string> MarkerClicked;
@@ -108,23 +115,21 @@ namespace Stickies.Revit.Overlay
 
         // ------------------------------------------------------------------ inputs
 
-        /// <summary>From the pane (UI thread, not API context): rebuild in API context, then redraw.</summary>
+        /// <summary>From the pane (UI thread, not API context): rebuild in API context, then redraw if needed.</summary>
         public void Publish(IReadOnlyList<MarkerInfo> markers)
         {
             _markers = markers ?? new MarkerInfo[0];
             _dirty = true;
-            _requests.Post(app =>
-            {
-                Rebuild(app);
-                Redraw(app);
-            });
+            _requests.Post(Refresh);
         }
 
         private void OnOverlayChanged(object sender, EventArgs e)
         {
+            var toggled = _server.Visible != _overlay.IsVisible;
             _server.Visible = _overlay.IsVisible;
-            _cards.Enabled = _overlay.IsVisible;
-            _requests.Post(Redraw);
+            _cards.Retry();
+            UpdateCards();
+            if (toggled) _requests.Post(Redraw); // cards are not part of the view: they need no redraw
         }
 
         private void OnViewActivated(object sender, ViewActivatedEventArgs e)
@@ -133,23 +138,20 @@ namespace Stickies.Revit.Overlay
             if (sender is UIApplication app) Rebuild(app);
         }
 
-        // View range, crop or section box edits change which markers a view shows.
-        private void OnDocumentChanged(object sender, DocumentChangedEventArgs e) => _dirty = true;
+        // View range, crop or section box edits change which markers a view shows. Without markers nothing can change.
+        private void OnDocumentChanged(object sender, DocumentChangedEventArgs e)
+        {
+            if (_markers.Count > 0) _dirty = true;
+        }
 
         private void OnIdling(object sender, IdlingEventArgs e)
         {
+            _tool.Idle();
             if (!(sender is UIApplication app)) return;
             try
             {
-                if (_dirty)
-                {
-                    Rebuild(app);
-                    Redraw(app);
-                }
-                else
-                {
-                    UpdateMappings(app.ActiveUIDocument); // pan and zoom move markers on screen
-                }
+                if (_dirty) Refresh(app);
+                else if (_markers.Count > 0) UpdateMappings(app.ActiveUIDocument); // pan and zoom move markers on screen
             }
             catch (Exception ex)
             {
@@ -161,6 +163,15 @@ namespace Stickies.Revit.Overlay
         private void OnOutputFinished(object sender, EventArgs e) => _server.Resume();
 
         // ------------------------------------------------------------------ scenes (API context)
+
+        /// <summary>Works out the markers again, and redraws the active view only when it would look different.</summary>
+        private void Refresh(UIApplication app)
+        {
+            var before = _server.Scenes;
+            Rebuild(app);
+            var active = app?.ActiveUIDocument?.ActiveGraphicalView;
+            if (active != null && _overlay.IsVisible && !MarkerScenes.LookSame(before, _server.Scenes, active.Id.Value)) Redraw(app);
+        }
 
         private void Rebuild(UIApplication app)
         {
@@ -269,9 +280,10 @@ namespace Stickies.Revit.Overlay
             var mappings = new List<ViewMapping>();
             var windows = new Dictionary<long, System.Drawing.Rectangle>();
             ActiveViewInfo active = null;
-            if (uidoc != null)
+            if (uidoc != null && _markers.Count > 0)
             {
                 var activeId = uidoc.ActiveGraphicalView?.Id;
+                var user = uidoc.Application.Application.Username;
                 foreach (var uiView in uidoc.GetOpenUIViews())
                 {
                     try
@@ -279,11 +291,13 @@ namespace Stickies.Revit.Overlay
                         if (!(uidoc.Document.GetElement(uiView.ViewId) is View view)) continue;
                         var r = uiView.GetWindowRectangle();
                         windows[view.Id.Value] = new System.Drawing.Rectangle(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
-                        if (activeId != null && view.Id == activeId) active = new ActiveViewInfo(view.Id.Value, view.UniqueId);
+                        var isActive = activeId != null && view.Id == activeId;
+                        if (isActive) active = new ActiveViewInfo(view.Id.Value, view.UniqueId, ReviewView.IsReviewView(view, user));
                         if (view is View3D v3 && v3.IsPerspective) continue;
                         var corners = uiView.GetZoomCorners();
                         if (corners == null || corners.Count < 2) continue;
-                        mappings.Add(new ViewMapping(view.Id.Value, r.Left, r.Top, r.Right, r.Bottom,
+                        // The active view first: views in other tabs can report the same place on screen.
+                        mappings.Insert(isActive ? 0 : mappings.Count, new ViewMapping(view.Id.Value, r.Left, r.Top, r.Right, r.Bottom,
                             V(corners[0]), V(corners[1]), V(view.RightDirection), V(view.UpDirection)));
                     }
                     catch (Exception)
@@ -295,20 +309,25 @@ namespace Stickies.Revit.Overlay
             _mappings = mappings;
             _windows = windows;
             _active = active;
+            UpdateCards();
         }
 
         // ------------------------------------------------------------------ cards
 
         private sealed class ActiveViewInfo
         {
-            public ActiveViewInfo(long id, string uniqueId)
+            public ActiveViewInfo(long id, string uniqueId, bool isReviewView)
             {
                 Id = id;
                 UniqueId = uniqueId;
+                IsReviewView = isReviewView;
             }
 
             public long Id { get; }
             public string UniqueId { get; }
+
+            /// <summary>The user's own view for issues made in someone else's 3D view (see <see cref="ReviewView"/>).</summary>
+            public bool IsReviewView { get; }
         }
 
         private volatile IReadOnlyDictionary<long, System.Drawing.Rectangle> _windows = new Dictionary<long, System.Drawing.Rectangle>();
@@ -316,8 +335,22 @@ namespace Stickies.Revit.Overlay
         private bool _preferMapping, _loggedCardCheck;
 
         /// <summary>
-        /// The cards for the active view: only the issues created in that view, at their markers' screen positions. With the
-        /// Cards setting every issue's card shows; without it only the open issue's (clicking a marker opens its card).
+        /// Whether an issue's card shows in the active view. In the view it was created in: always with the Cards setting,
+        /// without it only while the issue is open (clicking a marker opens its card). In the user's review view: the open
+        /// issue's card.
+        /// </summary>
+        private bool HasCard(MarkerInfo m, ActiveViewInfo active) =>
+            m.ViewUniqueId == active.UniqueId ? _overlay.ShowCards || m.IsSelected : active.IsReviewView && m.IsSelected;
+
+        /// <summary>Follows the markers on screen only while the active view has a card to show.</summary>
+        private void UpdateCards()
+        {
+            var active = _active;
+            _cards.Enabled = _overlay.IsVisible && active != null && _markers.Any(m => HasCard(m, active));
+        }
+
+        /// <summary>
+        /// The cards for the active view (see <see cref="HasCard"/>), at their markers' screen positions.
         /// Positions come from the marker drawing (they follow pan and zoom); for plans, sections and orthographic 3D
         /// they are checked once against Revit's zoom corners, and the corners win if the two disagree.
         /// </summary>
@@ -332,11 +365,15 @@ namespace Stickies.Revit.Overlay
             var cards = new List<CardItem>();
             foreach (var m in markers)
             {
-                if (m.Info == null || m.Info.ViewUniqueId != active.UniqueId) continue; // only in the issue's own view
-                if (!_overlay.ShowCards && !m.Info.IsSelected) continue; // without the Cards setting: just the open issue's card
+                if (m.Info == null || !HasCard(m.Info, active)) continue;
 
                 double? mx = null, my = null;
-                if (mapping != null && mapping.TryToScreen(m.PointFeet, out var ax, out var ay)) { mx = ax; my = ay; }
+                if (mapping != null && mapping.TryToScreen(m.PointFeet, out var ax, out var ay))
+                {
+                    var offset = MarkerMesh.DiscOffset(m.Number);
+                    mx = ax + offset;
+                    my = ay - offset;
+                }
 
                 double x, y;
                 if (projection != null && !_preferMapping && projection.Points.TryGetValue(m.IssueId, out var p))
@@ -378,29 +415,46 @@ namespace Stickies.Revit.Overlay
 
         /// <summary>
         /// The issue whose card or marker is at a screen point, or null. Called from the mouse hook (UI thread, not API
-        /// context), so it uses only the cached snapshots. Nothing is a target while the user picks a spot for a new
-        /// issue, so that pick is never taken away.
+        /// context), so it uses only the cached snapshots. Nothing is a target when the click is not on the view itself
+        /// (a dialog or palette lies over it), while the user picks a spot for a new issue, or while a Revit tool runs:
+        /// those clicks are never taken away.
         /// </summary>
-        private string HitAt(int x, int y)
+        private string HitTest(int x, int y, IntPtr window)
         {
-            if (!_server.Visible || PickState.Active) return null;
-            var card = _cards.HitTest(x, y);
-            if (card != null) return card;
+            if (!_server.Visible || PickState.Active || _tool.IsToolRunning(Environment.TickCount)) return null;
+            if (!IsWindowEnabled(_mainWindow)) return null; // a dialog is open and waits for an answer
+            var active = _active;
+            if (active != null && _windows.TryGetValue(active.Id, out var area) && IsViewWindow(window, area))
+            {
+                var card = _cards.HitTest(x, y);
+                if (card != null) return card;
+            }
             var scenes = _server.Scenes;
             foreach (var mapping in _mappings)
             {
                 if (!mapping.Contains(x, y) || !scenes.TryGetValue(mapping.ViewId, out var markers)) continue;
-                return MarkerPicker.Hit(mapping,
-                    markers.Select(m => new PickCandidate(m.IssueId, m.PointFeet, MarkerMesh.RadiusFor(m.Number, m.Selected))), x, y);
+                if (!IsViewWindow(window, System.Drawing.Rectangle.FromLTRB(mapping.Left, mapping.Top, mapping.Right, mapping.Bottom))) continue;
+                return MarkerPicker.Hit(mapping, markers.Select(m => new PickCandidate(m.IssueId, m.PointFeet,
+                    MarkerMesh.RadiusFor(m.Number, m.Selected), MarkerMesh.DiscOffset(m.Number))), x, y);
             }
             return null;
         }
 
-        /// <summary>A click on a marker or card: a second click on the same one within the double-click time is a double click.</summary>
-        private void OnClick(int x, int y)
+        /// <summary>
+        /// Whether the window under the mouse belongs to Revit's main window, or to a view dragged out of it (a window that
+        /// holds the whole drawing area). Dialogs, floating palettes and other add-ins' windows are neither.
+        /// </summary>
+        private bool IsViewWindow(IntPtr window, System.Drawing.Rectangle drawingArea)
         {
-            var hit = HitAt(x, y);
-            if (hit == null) return;
+            var top = GetAncestor(window, GA_ROOT);
+            if (top == _mainWindow) return true;
+            return GetWindowRect(top, out var r) &&
+                   r.Left <= drawingArea.Left && r.Top <= drawingArea.Top && r.Right >= drawingArea.Right && r.Bottom >= drawingArea.Bottom;
+        }
+
+        /// <summary>A click on a marker or card: a second click on the same one within the double-click time is a double click.</summary>
+        private void OnClick(string hit)
+        {
             var now = Environment.TickCount;
             var isDouble = hit == _lastClickedId && unchecked(now - _lastClickTick) <= GetDoubleClickTime();
             _lastClickedId = isDouble ? null : hit;
@@ -412,8 +466,28 @@ namespace Stickies.Revit.Overlay
             }));
         }
 
+        private const uint GA_ROOT = 2;
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern int GetDoubleClickTime();
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
         // ------------------------------------------------------------------ helpers
 

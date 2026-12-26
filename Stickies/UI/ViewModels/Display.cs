@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using Stickies.Core.Models;
+using Stickies.Session;
 
 namespace Stickies.UI.ViewModels
 {
@@ -52,6 +53,14 @@ namespace Stickies.UI.ViewModels
                 ? local.ToString("d MMM", English)
                 : local.ToString("d MMM yyyy", English);
         }
+
+        public static string OtherModel(Issue issue) => "Added in " + (string.IsNullOrWhiteSpace(issue.Model?.Name) ? "another model" : issue.Model.Name);
+
+        /// <summary>What to tell the user after opening an issue's view (null when all went well).</summary>
+        public static string OpenViewMessage(Issue issue, OpenViewResult result) =>
+            issue.IsOtherModel && result.Target.HasFlag(TargetState.ViewMissing)
+                ? OtherModel(issue) + ". Open that model to see its view."
+                : result.Message;
 
         /// <summary>Full date and time for tooltips.</summary>
         public static string Exact(DateTimeOffset at) => at.ToLocalTime().ToString("d MMM yyyy HH:mm", English);

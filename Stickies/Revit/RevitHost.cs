@@ -13,8 +13,8 @@ namespace Stickies.Revit
 {
     /// <summary>
     /// The Revit side of the pane: everything runs through <see cref="RevitRequests"/> in API context. Geometry leaves
-    /// and enters here in metres (Revit works in feet). The model is changed only when an issue's 3D view is opened
-    /// (section box and camera), in one undoable transaction.
+    /// and enters here in metres (Revit works in feet). The model is changed only when an issue made in a 3D view is
+    /// opened (section box and camera, in the user's own 3D view), in one undoable transaction.
     /// </summary>
     internal sealed class RevitHost : IRevitHost
     {
@@ -182,17 +182,37 @@ namespace Stickies.Revit
             if (byName) notes.Add("The original view was replaced; opened \"" + view.Name + "\" by its name.");
             if (target.HasFlag(TargetState.ElementMissing)) notes.Add("The element this issue is about no longer exists.");
 
+            // An issue made in a 3D view is shown in a 3D view of the user's own, so that restoring it does not change a
+            // colleague's view or one set up for a sheet.
+            var original = saved.Orientation != null ? view as View3D : null;
+            var mayChange = original != null;
+            if (original != null && !ReviewView.IsOwn(original, uidoc.Application.Application.Username))
+            {
+                try
+                {
+                    view = ReviewView.For(original, uidoc.Application.Application.Username, out var created);
+                    if (created) notes.Add("Opened in a 3D view of your own, \"" + view.Name + "\", so \"" + original.Name + "\" stays as it is.");
+                }
+                catch (Exception ex)
+                {
+                    mayChange = false;
+                    AppLog.Error("Making the review view failed", ex);
+                    notes.Add("The view opened as it is now: a 3D view of your own for it could not be made (" + ex.Message + ").");
+                }
+            }
+
             if (uidoc.ActiveView.Id != view.Id) uidoc.ActiveView = view;
 
-            // An issue made in a 3D view: the section box exactly as it was (on with the saved box, or off when there was
-            // none) and the camera angle, in one undoable change.
-            if (view is View3D view3D && saved.Orientation != null)
+            // The section box exactly as it was (on with the saved box, or off when there was none) and the camera angle,
+            // in one undoable change.
+            if (mayChange && view is View3D view3D)
             {
                 using (var t = new Transaction(doc, "Stickies: restore issue view"))
                 {
                     try
                     {
                         t.Start();
+                        if (view3D.Id != original.Id) ReviewView.MakeLookLike(view3D, original);
                         if (saved.SectionBox != null)
                         {
                             view3D.IsSectionBoxActive = true;

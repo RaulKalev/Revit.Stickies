@@ -10,6 +10,7 @@ namespace Stickies.UI.ViewModels
     public sealed class IssueRowViewModel : ObservableObject
     {
         private TargetState _target;
+        private bool _hasDraft;
 
         public IssueRowViewModel(Issue issue, DateTimeOffset now)
         {
@@ -44,11 +45,18 @@ namespace Stickies.UI.ViewModels
             }
         }
 
+        /// <summary>Text was typed into this issue and not saved; opening it brings the text back.</summary>
+        public bool HasDraft { get => _hasDraft; set => Set(ref _hasDraft, value); }
+
+        /// <summary>The model this issue was added in, when that is not the open one.</summary>
+        public string OtherModelName => !Issue.IsOtherModel ? null : string.IsNullOrWhiteSpace(Issue.Model?.Name) ? "Other model" : Issue.Model.Name;
+
         public string ToolTip =>
             StatusText + " · " + Display.Priority(Issue.Priority) + " priority" + Environment.NewLine +
             "Created by " + Issue.Author + ", " + Display.Exact(Issue.Created) + Environment.NewLine +
             "Changed " + Display.Exact(Issue.Modified) + Environment.NewLine +
             (Issue.IsArchived ? "Archived (done and unchanged for over a week)" + Environment.NewLine : "") +
+            (Issue.IsOtherModel ? Display.OtherModel(Issue) + Environment.NewLine : "") +
             (Issue.View != null ? "In " + Issue.View.Name + Environment.NewLine : "") +
             "Double-click to open the view";
 
@@ -58,7 +66,7 @@ namespace Stickies.UI.ViewModels
             set { if (Set(ref _target, value)) OnPropertiesChanged(); }
         }
 
-        public bool HasTargetProblem => _target != TargetState.Ok;
+        public bool HasTargetProblem => _target != TargetState.Ok && !Issue.IsOtherModel;
 
         public string TargetText =>
             _target.HasFlag(TargetState.ViewMissing) ? "View not found" :

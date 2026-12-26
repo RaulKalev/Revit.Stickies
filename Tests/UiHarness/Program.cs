@@ -91,6 +91,7 @@ namespace Stickies.UiHarness
                 Title = "P123_EN", ModelGuid = "11111111-2222-3333-4444-555555555555-0000abcd",
                 ModelPath = Path.Combine(dropbox, "P123_EN.rvt"), DocumentKey = "doc-1"
             };
+            var settingsKey = LocalSettingsStore.KeyFor(model.ModelGuid, model.Location);
             session.SetModel(model);
             Pump();
             Check(session.NeedsFolder && session.CanCreateNextToModel, "no _stickies yet: asks where to keep issues");
@@ -208,7 +209,7 @@ namespace Stickies.UiHarness
             vm.SortDescending = false;
             Check(vm.Rows.First().Title == "Camera too close to door" && vm.Rows.Last().Title == "Wrong cable tray height", "sort by title ascending");
             vm.Scope = "active";
-            var saved = settingsStore.Load(model.ModelGuid);
+            var saved = settingsStore.Load(settingsKey);
             Check(saved.Sort.Column == "title" && !saved.Sort.Descending && saved.Filter.Statuses.Count == 2, "filter and sort saved in local settings");
             Check(!Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any(f => File.ReadAllText(f).Contains("\"sort\"")), "nothing personal in the shared folder");
             session.SetModel(null);
@@ -306,17 +307,168 @@ namespace Stickies.UiHarness
             Check(vm.Editor == null, "Esc closes the open issue");
             Capture(pane, "18_conflict_notice_dark.png");
 
+            // ================================================================ unfinished text is kept
+            void Esc() => pane.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(pane), 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            void StartIssue()
+            {
+                vm.AddIssueCommand.Execute(null);
+                WaitFor(() => vm.Editor != null && vm.Editor.IsNew);
+            }
+
+            StartIssue();
+            vm.Editor.Title = "Sounder missing in the corridor";
+            vm.Editor.Body = "Between axes 3 and 4";
+            var unfinished = vm.Editor.Original;
+            vm.Selected = vm.Rows.First(r => r.Id == first);
+            Check(vm.Editor.Id == first && vm.HasNewDraft && vm.NewDraftText.Contains("Sounder missing"), "drafts: opening another issue keeps the one being added");
+            vm.Editor.Body = "Half a sentence about";
+            vm.Editor.NewComment = "And half a comm";
+            vm.Selected = vm.Rows.First(r => r.Id == closed.Id);
+            Check(vm.Rows.Single(r => r.HasDraft).Id == first && vm.Feedback != null && vm.Feedback.Contains("are kept"), "drafts: unsaved changes are kept, marked on the row and announced");
+            vm.Selected = null;
+            Capture(pane, "19_unfinished_dark.png");
+            vm.SearchText = "camera";
+            vm.SearchText = null;
+            Check(vm.Rows.Single(r => r.HasDraft).Id == first, "drafts: the mark survives filtering");
+            markers.Click(first);
+            Check(vm.Editor.Body == "Half a sentence about" && vm.Editor.NewComment == "And half a comm" && vm.Editor.ShowSaveBar && !vm.Rows.Any(r => r.HasDraft),
+                "drafts: opening the issue again brings text and comment back");
+
+            var other = new ActiveModel
+            {
+                Title = "P999", ModelGuid = model.ModelGuid, ModelPath = Path.Combine(work, "Dropbox", "P999 Hotel", "P999.rvt"), DocumentKey = "doc-2"
+            };
+            session.SetModel(other);
+            Pump();
+            Check(vm.Editor == null && !vm.HasNewDraft, "drafts: they do not show up in another project");
+            session.SetModel(model);
+            Check(WaitFor(() => vm.Editor?.Id == first) && vm.Editor.Body == "Half a sentence about" && vm.Selected?.Id == first && vm.HasNewDraft,
+                "drafts: back in the project, the issue being written is open again");
+            theirs = colleague.Load(first);
+            vm.Selected = vm.Rows.First(r => r.Id == closed.Id);
+            theirs.Title = "Camera moved again";
+            theirs.Modified = DateTimeOffset.Now.AddSeconds(20);
+            colleague.Save(theirs);
+            Check(WaitFor(() => vm.Rows.Any(r => r.Title == "Camera moved again")), "drafts: colleague changes the issue meanwhile");
+            vm.Selected = vm.Rows.First(r => r.Id == first);
+            Check(vm.Editor.HasConflict && vm.Editor.Body == "Half a sentence about", "drafts: the conflict is announced and the text is still there");
+            vm.Editor.ReloadCommand.Execute(null);
+            Check(WaitFor(() => vm.Editor.Title == "Camera moved again" && !vm.Editor.IsDirty) && vm.Editor.NewComment == "And half a comm", "drafts: reload keeps the unposted comment");
+            vm.Editor.NewComment = null;
+            vm.CloseEditorCommand.Execute(null);
+            Check(vm.Editor == null && !vm.Rows.Any(r => r.HasDraft) && vm.Feedback == null, "drafts: nothing typed, nothing kept");
+
+            var usedNumber = Issue("Taken number", "mari", IssueStatus.Open, IssuePriority.Low, null, DateTimeOffset.Now);
+            usedNumber.Number = unfinished.Number;
+            colleague.Save(usedNumber);
+            Check(WaitFor(() => session.Issues.Any(i => i.Id == usedNumber.Id)), "drafts: a colleague uses the number of the unfinished issue");
+            StartIssue();
+            Check(vm.Editor.Original.Id == unfinished.Id && vm.Editor.Body == "Between axes 3 and 4" && vm.Feedback.Contains("not finished"), "drafts: Add goes back to the unfinished issue first");
+            Esc();
+            Check(vm.Editor == null && vm.HasNewDraft, "drafts: Esc puts a new issue with text aside");
+            vm.ContinueDraftCommand.Execute(null);
+            var finished = vm.Editor;
+            finished.SaveCommand.Execute(null);
+            Check(WaitFor(() => !finished.IsNew && !finished.IsBusy) && !vm.HasNewDraft && vm.Selected?.Id == unfinished.Id, "drafts: the finished issue is added");
+            stored = colleague.Load(unfinished.Id);
+            Check(stored != null && stored.Number == usedNumber.Number + 1, "drafts: and gets a free number");
+            Check(stored?.Model?.Name == "P123_EN" && stored.Model.Guid == model.ModelGuid, "the issue says which model it was added in");
+            vm.CloseEditorCommand.Execute(null);
+            StartIssue();
+            Esc();
+            Check(vm.Editor == null && !vm.HasNewDraft, "drafts: Esc drops a new issue with nothing typed");
+            StartIssue();
+            vm.Editor.Title = "Not wanted";
+            vm.Editor.RevertCommand.Execute(null);
+            Check(vm.Editor == null && !vm.HasNewDraft, "drafts: Discard really discards");
+            StartIssue();
+            vm.Editor.Title = "Saved while I look elsewhere";
+            var inFlight = vm.Editor;
+            inFlight.SaveCommand.Execute(null);
+            vm.Selected = vm.Rows.First(r => r.Id == closed.Id);
+            Check(WaitFor(() => !inFlight.IsNew && !inFlight.IsBusy) && !vm.HasNewDraft && vm.Editor.Id == closed.Id, "drafts: an issue saved while the user moves on is not kept as unfinished");
+            vm.CloseEditorCommand.Execute(null);
+
+            // ================================================================ several models in one folder
+            File.WriteAllText(Path.Combine(dropbox, "P123_EL.rvt"), "");
+            var shown = session.IssueCount;
+            var electrical = Issue("Panel door hits the cable tray", "mari", IssueStatus.Open, IssuePriority.Normal, null, DateTimeOffset.Now);
+            electrical.Number = 90;
+            electrical.Model = new IssueModel { Guid = model.ModelGuid, Name = "P123_EL" }; // same template, same guid
+            colleague.Save(electrical);
+            host.Targets[electrical.Id] = TargetState.ViewMissing;
+            Check(WaitFor(() => session.OtherModelsText != null) && session.OtherModelsText.EndsWith("another model: P123_EL"), "models: issues of another model in the folder are announced (" + session.OtherModelsText + ")");
+            Check(session.IssueCount == shown && vm.Rows.All(r => r.Id != electrical.Id) && markers.Last.All(m => m.IssueId != electrical.Id), "models: and are not listed or drawn here");
+            Pump();
+            Capture(pane, "20_other_model_dark.png");
+            vm.ToggleOtherModelsCommand.Execute(null);
+            var elRow = vm.Rows.FirstOrDefault(r => r.Id == electrical.Id);
+            Check(elRow?.OtherModelName == "P123_EL" && !elRow.HasTargetProblem && settingsStore.Load(settingsKey).ShowOtherModels, "models: Show lists them with their model's name and is remembered");
+            vm.OpenView(elRow);
+            Check(WaitFor(() => vm.Feedback != null && vm.Feedback.Contains("P123_EL")) && vm.Editor.OtherModelText != null, "models: opening the view says which model it is in");
+            Capture(pane, "21_other_model_shown_dark.png");
+            vm.Editor.NewComment = "Seen";
+            vm.Editor.AddCommentCommand.Execute(null);
+            Check(WaitFor(() => colleague.Load(electrical.Id)?.Comments?.Count == 1 && !vm.Editor.IsBusy) && colleague.Load(electrical.Id)?.Model?.Name == "P123_EL" && vm.Editor.OtherModelText != null, "models: a comment does not change whose issue it is");
+            vm.CloseEditorCommand.Execute(null);
+            vm.ToggleOtherModelsCommand.Execute(null);
+            Check(vm.Rows.All(r => r.Id != electrical.Id), "models: Hide hides them again");
+            StartIssue();
+            Check(vm.Editor.Original.Number == 91, "models: numbers run through the whole folder");
+            vm.Editor.RevertCommand.Execute(null);
+
+            // ================================================================ projects made from one template
+            ActiveModel Project(string name, string document) => new ActiveModel
+            {
+                Title = name, ModelGuid = "template-0001", ModelPath = Path.Combine(work, "Local", name, name + ".rvt"), DocumentKey = document
+            };
+            var shared = Path.Combine(work, "Dropbox", "A shared");
+            Directory.CreateDirectory(shared);
+            session.SetModel(Project("ProjectA", "a"));
+            session.UseFolder(shared);
+            Check(session.IsConnected && session.FolderPath == Path.Combine(shared, "_stickies"), "template: project A uses the folder that was picked");
+            session.SetModel(Project("ProjectB", "b"));
+            Check(session.NeedsFolder, "template: project B from the same template asks for its own folder");
+            session.SetModel(Project("ProjectA", "a"));
+            Check(session.IsConnected, "template: project A still knows its folder");
+            settingsStore.Save("template-0002", new LocalSettings { MarkupFolder = Path.Combine(shared, "_stickies"), ShowCards = true });
+            session.SetModel(new ActiveModel { Title = "ProjectC", ModelGuid = "template-0002", ModelPath = Path.Combine(work, "Local", "ProjectC.rvt"), DocumentKey = "c" });
+            Check(session.NeedsFolder && overlay.ShowCards, "template: a folder remembered by 0.2 is not used for a project it may not belong to");
+            // As after an update from 0.2: only the settings kept by guid exist.
+            settingsStore.Save("template-0003", new LocalSettings { MarkupFolder = Path.Combine(work, "Dropbox", "D shared", "_stickies") });
+            new IssueStore(new MarkupFolder(Path.Combine(work, "Dropbox", "D shared", "_stickies"))).Initialize(new MarkupProject { ModelGuid = "template-0003", ProjectName = "ProjectD" });
+            session.SetModel(new ActiveModel { Title = "ProjectD", ModelGuid = "template-0003", ModelPath = Path.Combine(work, "Local", "ProjectD.rvt"), DocumentKey = "d" });
+            Check(session.IsConnected, "template: the project a 0.2 folder was set up for keeps it");
+
+            session.SetModel(new ActiveModel { Title = "Project1", ModelGuid = "template-0001", DocumentKey = "new" });
+            Check(session.NeedsFolder, "unsaved model: asks for a folder");
+            var picked = Path.Combine(work, "Dropbox", "New project");
+            Directory.CreateDirectory(picked);
+            session.UseFolder(picked);
+            StartIssue();
+            vm.Editor.Title = "Typed before the first save";
+            var savedAs = Project("P200", "new-saved");
+            savedAs.SavedAs = true;
+            session.SetModel(savedAs);
+            Check(session.IsConnected && session.FolderPath == Path.Combine(picked, "_stickies") && WaitFor(() => vm.Editor?.Title == "Typed before the first save"),
+                "unsaved model: its first save keeps the folder and the unfinished issue");
+            vm.Editor?.RevertCommand.Execute(null);
+            session.SetModel(new ActiveModel { Title = "Project2", ModelGuid = "template-0001", DocumentKey = "new2" });
+            Check(session.NeedsFolder, "unsaved model: the next one does not inherit the folder");
+            session.SetModel(model);
+            Check(WaitFor(() => session.IssueCount == shown), "back to the first project");
+
             // ================================================================ local settings, hot reload, themes
             overlay.Toggle();
-            Check(!settingsStore.Load(model.ModelGuid).OverlayVisible, "marker visibility saved locally for the project");
+            Check(!settingsStore.Load(settingsKey).OverlayVisible, "marker visibility saved locally for the project");
             overlay.Toggle();
             ((ToggleButton)pane.FindName("CardsButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Check(overlay.ShowCards && settingsStore.Load(model.ModelGuid).ShowCards, "cards switched on from the pane and saved locally");
+            Check(overlay.ShowCards && settingsStore.Load(settingsKey).ShowCards, "cards switched on from the pane and saved locally");
             session.SetModel(null);
             overlay.ShowCards = false;
             session.SetModel(model);
             Check(overlay.ShowCards, "cards setting restored for the project");
-            WaitFor(() => session.IssueCount == 5);
+            WaitFor(() => session.IssueCount == shown);
             SaveImage(FakeMarkerSink.PreviewWithCards(), "17_cards_preview.png");
 
             var reloadedSession = new MarkupSession(dispatcher, overlay, settingsStore);
@@ -324,7 +476,7 @@ namespace Stickies.UiHarness
             session.Dispose();
             shellHost.Content = reloaded;
             reloadedSession.SetModel(model);
-            Check(WaitFor(() => reloaded.ViewModel.Rows.Count == reloadedSession.IssueCount && reloadedSession.IssueCount == 6), "hot reload: new pane loads the issues (" + reloaded.ViewModel.Rows.Count + ")");
+            Check(WaitFor(() => reloaded.ViewModel.Rows.Count == reloadedSession.IssueCount && reloadedSession.IssueCount == shown), "hot reload: new pane loads the issues (" + reloaded.ViewModel.Rows.Count + ")");
             overlay.Toggle();
             Pump();
             Check(Markers(reloaded).IsChecked == false && Markers(pane).IsChecked == true, "hot reload: only the new pane listens");
