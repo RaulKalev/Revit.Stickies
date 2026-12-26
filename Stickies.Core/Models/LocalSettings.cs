@@ -24,6 +24,12 @@ namespace Stickies.Core.Models
         /// <summary>Also list issues made in other models that share the folder.</summary>
         public bool ShowOtherModels { get; set; }
 
+        /// <summary>
+        /// Which notes the list shows (see <see cref="Issues.NoteScope"/>). Null in settings written before 0.5, which only
+        /// had <see cref="IssueFilter.Statuses"/>.
+        /// </summary>
+        public string Scope { get; set; }
+
         public IssueFilter Filter { get; set; } = new IssueFilter();
 
         public IssueSort Sort { get; set; } = new IssueSort();

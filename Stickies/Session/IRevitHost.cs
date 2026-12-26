@@ -18,10 +18,23 @@ namespace Stickies.Session
         public IssueLocation Location { get; set; }
         public IssueView View { get; set; }
 
+        /// <summary>The spot is the element that was selected in Revit; the user was not asked to click.</summary>
+        public bool FromSelection { get; set; }
+
         /// <summary>Why nothing was captured; null when it worked or the user cancelled.</summary>
         public string Error { get; set; }
 
         public bool Cancelled => Location == null && Error == null;
+    }
+
+    /// <summary>What the user is asked to click for a new note's spot.</summary>
+    public enum SpotPrompt
+    {
+        /// <summary>Any spot (plans and other views with a work plane).</summary>
+        Anywhere,
+
+        /// <summary>A spot on an element: 3D views, and sections and elevations without a work plane.</summary>
+        OnElement
     }
 
     public sealed class OpenViewResult
@@ -39,8 +52,10 @@ namespace Stickies.Session
     /// </summary>
     public interface IRevitHost
     {
-        /// <summary>Asks the user for the issue's spot in the active view and captures the view to reopen later.</summary>
-        void CaptureNewIssue(Action<CaptureResult> done);
+        /// <summary>Asks the user for a new issue's spot in the active view and captures the view to reopen later.</summary>
+        /// <param name="useSelection">An element selected in Revit is the spot; the user is then not asked.</param>
+        /// <param name="asking">Called when the user has to click, just before Revit starts waiting for it.</param>
+        void CaptureSpot(bool useSelection, Action<SpotPrompt> asking, Action<CaptureResult> done);
 
         /// <summary>Opens the issue's saved view as it was captured (section box and camera for 3D, zoom for 2D).</summary>
         void OpenView(Issue issue, Action<OpenViewResult> done);

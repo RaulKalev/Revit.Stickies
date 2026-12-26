@@ -66,7 +66,7 @@ namespace Stickies.Core.Tests
 
                 Assert.Equal(issue.Id, Assert.Single(loaded.Issues).Id);
                 Assert.Equal(4, loaded.Skipped.Count); // conflict copy, broken json, id mismatch, desktop.ini (tmp is silent)
-                Assert.Contains(loaded.Skipped, s => s.Path.Contains("conflicted copy"));
+                Assert.Contains("conflicted copy", Assert.Single(loaded.Skipped, s => s.IsCopy).Path);
             }
         }
 
@@ -123,6 +123,86 @@ namespace Stickies.Core.Tests
                 newer.SchemaVersion = Issue.CurrentSchemaVersion + 1;
                 Assert.Throws<InvalidOperationException>(() => store.Save(newer));
             }
+        }
+
+        [Fact]
+        public void Delete_removes_only_the_version_the_user_saw_and_saving_brings_it_back()
+        {
+            using (var dir = new TempDir())
+            {
+                var store = new IssueStore(new MarkupFolder(dir.Path));
+                var issue = SerializationTests.FullIssue();
+                store.Save(issue);
+
+                Assert.Equal(SaveOutcome.Conflict, store.Delete(issue.Id, issue.Modified.AddMinutes(-1)));
+                Assert.NotNull(store.Load(issue.Id));
+                Assert.Equal(SaveOutcome.Saved, store.Delete(issue.Id, issue.Modified));
+                Assert.Null(store.Load(issue.Id));
+                Assert.Equal(SaveOutcome.Saved, store.Delete(issue.Id, issue.Modified)); // gone already
+
+                store.Save(issue);
+                Assert.Equal(issue.Title, store.Load(issue.Id).Title);
+                Assert.Throws<ArgumentException>(() => store.Delete("../project", issue.Modified));
+            }
+        }
+
+        [Fact]
+        public void A_note_with_a_copy_in_the_archive_is_not_deleted()
+        {
+            using (var dir = new TempDir())
+            {
+                var folder = new MarkupFolder(dir.Path);
+                var store = new IssueStore(folder);
+                var issue = SerializationTests.FullIssue();
+                store.Save(issue);
+                Directory.CreateDirectory(folder.ArchiveDir);
+                AtomicFile.WriteAllText(folder.ArchivePath(2026, 10), MarkupJson.Serialize(new[] { issue }));
+
+                Assert.Throws<InvalidOperationException>(() => store.Delete(issue.Id, issue.Modified));
+                Assert.NotNull(store.Load(issue.Id));
+            }
+        }
+
+        [Fact]
+        public void People_register_themselves_once_and_keep_a_known_name()
+        {
+            using (var dir = new TempDir())
+            {
+                var folder = new MarkupFolder(dir.Path);
+                var people = new PeopleStore(folder);
+                Assert.Empty(people.Load());
+
+                Assert.True(people.Register("Joonas", "Joonas Tamm"));
+                Assert.False(people.Register("joonas", "Joonas Tamm"));
+                Assert.False(people.Register("joonas", null)); // Windows did not know the name this time
+                Assert.True(people.Register("mari", "MARI")); // the user name again is no name
+                Assert.False(people.Register("  ", "Nobody"));
+                Assert.True(people.Register("mari", "Mari Mets"));
+                File.WriteAllText(Path.Combine(folder.PeopleDir, "mari (Joonas's conflicted copy).json"), MarkupJson.Serialize(new Person { User = "mari", Name = "Old" }));
+                File.WriteAllText(Path.Combine(folder.PeopleDir, "broken.json"), "{");
+
+                Assert.Equal(new[] { "Joonas Tamm", "Mari Mets" }, people.Load().Select(p => p.Name));
+            }
+        }
+
+        [Fact]
+        public void Names_stand_for_users_both_ways()
+        {
+            var book = new PeopleBook(new[]
+            {
+                new Person { User = "jtamm", Name = "Joonas Tamm" }, new Person { User = "mari" },
+                new Person { User = "raul", Name = "Raul K" }, new Person { User = "raul-laptop", Name = "Raul K" }
+            });
+            Assert.Equal("Joonas Tamm", book.NameOf("JTamm"));
+            Assert.Equal("mari", book.NameOf("mari"));
+            Assert.Equal("somebody", book.NameOf("somebody"));
+            Assert.Null(book.NameOf(null));
+            Assert.Equal("Raul K (raul-laptop)", book.NameOf("raul-laptop"));
+
+            Assert.Equal("jtamm", book.UserOf(" joonas tamm "));
+            Assert.Equal("mari", book.UserOf("mari"));
+            Assert.Equal("somebody", book.UserOf("somebody"));
+            Assert.Null(book.UserOf(" "));
         }
 
         [Fact]

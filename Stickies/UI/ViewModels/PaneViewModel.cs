@@ -7,33 +7,19 @@ using System.Windows.Input;
 using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Core.Overlay;
+using Stickies.Infrastructure;
 using Stickies.Session;
 using Stickies.UI.Mvvm;
 
 namespace Stickies.UI.ViewModels
 {
-    /// <summary>A labelled choice for combo boxes and segmented controls.</summary>
-    public sealed class Choice
-    {
-        public Choice(string value, string text)
-        {
-            Value = value;
-            Text = text;
-        }
-
-        public string Value { get; }
-        public string Text { get; }
-        public override string ToString() => Text;
-    }
-
     /// <summary>
-    /// The issue panel: filter bar, sorted list and the selected issue. Filter and sort are this user's local settings
+    /// The panel: filter bar, sorted list and the selected note. Filter and sort are this user's local settings
     /// for the project. Talks to Revit only through <see cref="IRevitHost"/>.
     /// </summary>
-    public sealed class PaneViewModel : ObservableObject
+    public sealed class PaneViewModel : ObservableObject, IEditorOwner
     {
-        public const string Anyone = "";
-        private const string ScopeActive = "active", ScopeResolved = "resolved", ScopeClosed = "closed", ScopeAll = "all";
+        public const string Anyone = PeopleViewModel.Anyone;
 
         private readonly IRevitHost _host;
         private readonly IMarkerSink _markers;
@@ -42,17 +28,17 @@ namespace Stickies.UI.ViewModels
         private IssueEditorViewModel _editor;
         private IReadOnlyDictionary<string, TargetState> _targets = new Dictionary<string, TargetState>();
         private bool _loadingSettings, _isCapturing, _rebuilding;
-        private string _feedback;
+        private string _feedback, _notice;
 
-        private string _search, _scope = ScopeAll, _author = Anyone, _assignee = Anyone, _sortColumn = IssueQuery.SortModified;
+        private string _search, _scope = NoteScope.Active, _author = Anyone, _assignee = Anyone, _sortColumn = IssueQuery.SortModified;
         private bool _sortDescending = true, _high, _normal, _low;
 
-        public PaneViewModel(MarkupSession session, IRevitHost host, string me, IMarkerSink markers = null, Func<DateTimeOffset> clock = null)
+        public PaneViewModel(MarkupSession session, IRevitHost host, IMarkerSink markers = null, Func<DateTimeOffset> clock = null)
         {
             Session = session;
             _host = host;
             _markers = markers;
-            Me = me;
+            People = new PeopleViewModel(session.Me);
             _clock = clock ?? (() => DateTimeOffset.Now);
 
             AddIssueCommand = new RelayCommand(AddIssue, () => Session.IsConnected && !_isCapturing && (_editor == null || !_editor.IsNew));
@@ -60,17 +46,25 @@ namespace Stickies.UI.ViewModels
             ClearFiltersCommand = new RelayCommand(ClearFilters, () => ActiveFilterCount > 0 || !string.IsNullOrEmpty(_search));
             CloseEditorCommand = new RelayCommand(() =>
             {
-                if (_editor != null && _editor.IsNew && !_editor.HasUnsaved) OnDiscarded(_editor); // nothing typed, nothing to keep
+                if (_editor != null && _editor.IsNew && !_editor.HasUnsaved) Discard(_editor); // nothing typed, nothing to keep
                 else CloseEditor();
             });
             ContinueDraftCommand = new RelayCommand(ContinueDraft, () => HasNewDraft);
-            DiscardDraftCommand = new RelayCommand(() => OnDiscarded(_drafts?.New), () => HasNewDraft);
+            DiscardDraftCommand = new RelayCommand(() => Discard(_drafts?.New), () => HasNewDraft);
             UndoCommand = new RelayCommand(Undo, () => CanUndo);
             ToggleOtherModelsCommand = new RelayCommand(() => Session.ShowOtherModels = !Session.ShowOtherModels);
             ToggleSortDirectionCommand = new RelayCommand(() => SortDescending = !SortDescending);
+            EmptyActionCommand = new RelayCommand(() => _emptyAction?.Invoke());
+            DismissTipsCommand = new RelayCommand(() => ShowTips = false);
+            DismissNoticeCommand = new RelayCommand(() => { if (!_isCapturing) Notice = null; });
 
             Session.PropertyChanged += OnSessionPropertyChanged;
-            Session.IssuesChanged += (s, e) => RebuildRows(checkTargets: true);
+            Session.IssuesChanged += (s, e) =>
+            {
+                People.Update(Session.People, Session.Issues);
+                RebuildRows(checkTargets: true);
+                _editor?.PeopleChanged();
+            };
             if (_markers != null)
             {
                 _markers.MarkerClicked += SelectIssue;
@@ -80,7 +74,7 @@ namespace Stickies.UI.ViewModels
         }
 
         public MarkupSession Session { get; }
-        public string Me { get; }
+        public PeopleViewModel People { get; }
 
         public ICommand AddIssueCommand { get; }
         public ICommand OpenViewCommand { get; }
@@ -91,21 +85,76 @@ namespace Stickies.UI.ViewModels
         public ICommand UndoCommand { get; }
         public ICommand ToggleOtherModelsCommand { get; }
         public ICommand ToggleSortDirectionCommand { get; }
+        public ICommand EmptyActionCommand { get; }
+        public ICommand DismissTipsCommand { get; }
+        public ICommand DismissNoticeCommand { get; }
 
         public ObservableCollection<IssueRowViewModel> Rows { get; } = new ObservableCollection<IssueRowViewModel>();
 
-        // How many issues each scope button would show, with the current search and filters.
-        public int ActiveCount => AllCount - ResolvedCount - ClosedCount;
-        public int ResolvedCount { get; private set; }
-        public int ClosedCount { get; private set; }
+        // How many notes each scope button would show, with the current search and filters.
+        public int ForYouCount { get; private set; }
+        public bool HasForYou => ForYouCount > 0;
+        public int ActiveCount => AllCount - DoneCount;
+        public int DoneCount { get; private set; }
         public int AllCount { get; private set; }
 
         public bool HasRows => Rows.Count > 0;
         public bool ShowNoIssues => Session.IsConnected && Session.IssueCount == 0;
         public bool ShowNoMatches => Session.IsConnected && Session.IssueCount > 0 && Rows.Count == 0;
-        public string CountText => Rows.Count == Session.IssueCount
-            ? (Rows.Count == 1 ? "1 issue" : Rows.Count + " issues")
-            : Rows.Count + " of " + Session.IssueCount + " issues";
+        public string CountText => Rows.Count == Session.IssueCount ? Notes(Rows.Count) : Rows.Count + " of " + Notes(Session.IssueCount);
+
+        private static string Notes(int count) => count == 1 ? "1 note" : count + " notes";
+
+        // ------------------------------------------------------------------ nothing to list
+
+        private Action _emptyAction;
+
+        /// <summary>Why the list is empty although the project has notes, and the one step that helps.</summary>
+        public string EmptyTitle { get; private set; }
+        public string EmptyText { get; private set; }
+        public string EmptyActionText { get; private set; }
+
+        /// <summary>The search or a filter left nothing over (otherwise there is just nothing to do).</summary>
+        public bool EmptyBySearch { get; private set; }
+
+        private void ExplainEmpty()
+        {
+            void Say(string title, string text, string actionText = null, Action action = null)
+            {
+                EmptyTitle = title;
+                EmptyText = text;
+                EmptyActionText = actionText;
+                _emptyAction = action;
+            }
+
+            EmptyBySearch = HasActiveFilters || !string.IsNullOrWhiteSpace(_search);
+            if (EmptyBySearch && AllCount > 0)
+                Say("Nothing found here", AllCount == 1 ? "Another note matches, but it is not in this part of the list." : AllCount + " other notes match, but they are not in this part of the list.",
+                    "Look in all notes", () => Scope = NoteScope.All);
+            else if (EmptyBySearch)
+                Say("Nothing found", "No note matches the search and filters.", "Clear search and filters", ClearFilters);
+            else if (_scope == NoteScope.ForYou)
+                Say("Nothing is waiting for you", "Notes for you to fix show up here, and your own notes once somebody has fixed them.",
+                    ActiveCount > 0 ? "Show active notes" : null, ActiveCount > 0 ? () => Scope = NoteScope.Active : (Action)null);
+            else if (_scope == NoteScope.Done)
+                Say("Nothing is done yet", "Resolved and closed notes are kept here.");
+            else
+                Say("All done", "There are no open notes. Finished ones are under Done.");
+        }
+
+        // ------------------------------------------------------------------ tips
+
+        private bool _showTips;
+
+        /// <summary>The short "how it works" card, until the user has read it.</summary>
+        public bool ShowTips { get => _showTips; set => Set(ref _showTips, value); }
+
+        /// <summary>From the menu: brings the card back, in sight whatever is open.</summary>
+        public void OpenTips()
+        {
+            if (_editor != null) CloseEditorCommand.Execute(null);
+            ShowTips = true;
+        }
 
         // ------------------------------------------------------------------ selection and editor
 
@@ -144,6 +193,11 @@ namespace Stickies.UI.ViewModels
         {
             Feedback = null;
             ShowEditor(null);
+            Deselect();
+        }
+
+        private void Deselect()
+        {
             _selected = null;
             OnPropertyChanged(nameof(Selected));
         }
@@ -162,7 +216,7 @@ namespace Stickies.UI.ViewModels
         public bool HasEditor => _editor != null;
 
         /// <summary>
-        /// What just happened, for the status line (capture prompt, errors). The next message also ends the chance to undo.
+        /// What just happened, for the status line. The next message also ends the chance to undo.
         /// </summary>
         public string Feedback
         {
@@ -170,19 +224,28 @@ namespace Stickies.UI.ViewModels
             private set
             {
                 _undo = null;
+                if (!_isCapturing) Notice = null;
                 if (Set(ref _feedback, value)) OnPropertyChanged(nameof(StatusText));
                 OnPropertyChanged(nameof(CanUndo));
             }
         }
 
-        /// <summary>The status line: the last message, else how many issues the list shows.</summary>
+        /// <summary>The status line: the last message, else how many notes the list shows.</summary>
         public string StatusText => _feedback ?? CountText;
 
-        public bool IsCapturing { get => _isCapturing; private set => Set(ref _isCapturing, value); }
+        /// <summary>Revit has been asked for a new note's spot and has not answered yet.</summary>
+        public bool IsCapturing
+        {
+            get => _isCapturing;
+            private set { if (Set(ref _isCapturing, value)) CommandManager.InvalidateRequerySuggested(); }
+        }
+
+        /// <summary>At the top of the panel, where it cannot be missed: what to click now, or why nothing happens.</summary>
+        public string Notice { get => _notice; private set => Set(ref _notice, value); }
 
         private Action _undo;
 
-        /// <summary>The last message can be taken back (a new issue was thrown away).</summary>
+        /// <summary>The last message can be taken back (a note was thrown away or deleted).</summary>
         public bool CanUndo => _undo != null;
 
         private void Undo()
@@ -193,20 +256,64 @@ namespace Stickies.UI.ViewModels
         }
 
         private IssueEditorViewModel NewEditor(Issue issue, bool isNew) =>
-            new IssueEditorViewModel(issue, isNew, Session, _host, Me, _clock, OnSaved, OnDiscarded);
+            new IssueEditorViewModel(issue, isNew, Session, _host, People, _clock, this);
 
-        private void OnSaved(IssueEditorViewModel editor, bool added)
+        void IEditorOwner.Saved(IssueEditorViewModel editor, SavedChange change)
         {
             // The user may have moved on while the file was written: nothing to keep any more.
             foreach (var drafts in _draftsByProject.Values) drafts.Forget(editor);
             DraftsChanged();
-            if (!added || !ReferenceEquals(editor, _editor)) return;
+            if (!ReferenceEquals(editor, _editor)) return;
 
-            RebuildRows(checkTargets: false);
-            var row = Rows.FirstOrDefault(r => r.Id == editor.Id);
-            _selected = row;
-            OnPropertyChanged(nameof(Selected));
-            Feedback = row == null ? "Issue added (hidden by the current filter)." : null;
+            var note = editor.Original;
+            if (change == SavedChange.Added)
+            {
+                // Someone who has just added a note wants to see it in the list, not wonder where it went.
+                if (NoteScope.Includes(_scope, note, People.Me)) RebuildRows(checkTargets: false);
+                else Scope = NoteScope.Active;
+                var row = Rows.FirstOrDefault(r => r.Id == editor.Id);
+                _selected = row;
+                OnPropertyChanged(nameof(Selected));
+                PublishMarkers();
+                Feedback = row == null ? "Note added. The search or a filter keeps it out of the list." : "Note added. Everyone who works on this model sees it.";
+            }
+            else if (change == SavedChange.Status) Feedback = StatusFeedback(note);
+        }
+
+        /// <summary>Where the note went and who has it now: it may just have left the list.</summary>
+        private string StatusFeedback(Issue note)
+        {
+            switch (note.Status)
+            {
+                case IssueStatus.InProgress: return People.IsMe(note.Assignee) ? "In progress. It stays under For you until it is done." : "In progress.";
+                case IssueStatus.Resolved: return "Resolved. " + People.YouFirst(note.Author) + " will be asked to check it.";
+                case IssueStatus.Closed: return "Closed. You find it under Done.";
+                default: return "Open again" + (string.IsNullOrWhiteSpace(note.Assignee) ? "." : ", for " + People.You(note.Assignee) + ".");
+            }
+        }
+
+        void IEditorOwner.Deleted(IssueEditorViewModel editor)
+        {
+            foreach (var drafts in _draftsByProject.Values) drafts.Edited.Remove(editor.Id);
+            var store = Session.Store;
+            if (ReferenceEquals(_editor, editor)) Editor = null; // not ShowEditor: there is nothing to keep
+            Deselect();
+            DraftsChanged();
+            var note = editor.Original;
+            Feedback = "Note deleted.";
+            _undo = async () =>
+            {
+                if (!ReferenceEquals(store, Session.Store)) return;
+                try { await Session.SaveAsync(note, null); }
+                catch (Exception ex)
+                {
+                    AppLog.Error("Bringing a deleted note back failed", ex);
+                    Feedback = "The note could not be brought back: " + ex.Message;
+                    return;
+                }
+                if (Rows.FirstOrDefault(r => r.Id == note.Id) is IssueRowViewModel row) Selected = row;
+            };
+            OnPropertyChanged(nameof(CanUndo));
         }
 
         // ------------------------------------------------------------------ unfinished text
@@ -245,7 +352,7 @@ namespace Stickies.UI.ViewModels
                 var draft = _drafts?.New;
                 if (draft == null) return null;
                 var text = new[] { draft.Title, draft.Body }.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
-                return "Unfinished new issue" + (text == null ? "" : ": " + text.Trim());
+                return "Unfinished note" + (text == null ? "" : ": " + text.Trim());
             }
         }
 
@@ -265,7 +372,7 @@ namespace Stickies.UI.ViewModels
                     {
                         _drafts.Edited[before.Id] = before;
                         Feedback = "The unsaved changes in " + (before.Original.Number.HasValue ? "#" + before.Original.Number : "\"" + before.Original.Title + "\"") +
-                                   " are kept. Open that issue again to save or undo them.";
+                                   " are kept. Open that note again to save or undo them.";
                     }
                 }
                 if (next != null)
@@ -292,11 +399,12 @@ namespace Stickies.UI.ViewModels
             if (draft == null) return;
             Feedback = null;
             ShowEditor(draft);
-            _selected = null;
-            OnPropertyChanged(nameof(Selected));
+            Deselect();
         }
 
-        private void OnDiscarded(IssueEditorViewModel editor)
+        void IEditorOwner.Discarded(IssueEditorViewModel editor) => Discard(editor);
+
+        private void Discard(IssueEditorViewModel editor)
         {
             if (editor == null) return;
             foreach (var drafts in _draftsByProject.Values)
@@ -307,7 +415,7 @@ namespace Stickies.UI.ViewModels
             // Nobody is asked first, so text that took some typing can be brought back.
             Feedback = null;
             if (!editor.HasUnsaved || _drafts == null) return;
-            Feedback = "New issue discarded.";
+            Feedback = "Note thrown away.";
             _undo = () =>
             {
                 if (_drafts == null || _drafts.New != null) return;
@@ -325,7 +433,7 @@ namespace Stickies.UI.ViewModels
         {
             if (_editor == null) return;
             if (_editor.IsEditing && !_editor.IsDirty) _editor.RevertCommand.Execute(null);
-            else if (_editor.IsNew && !_editor.HasUnsaved) OnDiscarded(_editor);
+            else if (_editor.IsNew && !_editor.HasUnsaved) Discard(_editor);
             else CloseEditor();
         }
 
@@ -372,40 +480,83 @@ namespace Stickies.UI.ViewModels
             if (HasNewDraft)
             {
                 ContinueDraft();
-                Feedback = "This issue is not finished yet. Add or discard it, then start the next one.";
+                Feedback = "This note is not finished yet. Add it or throw it away, then start the next one.";
                 return;
             }
-            IsCapturing = true;
-            Feedback = "Click the spot for the new issue in the view (Esc cancels).";
-            _host.CaptureNewIssue(result =>
+            CaptureSpot(true, spot =>
             {
-                IsCapturing = false;
-                Feedback = result.Error;
-                if (result.Cancelled || result.Error != null) return;
-                _selected = null;
-                OnPropertyChanged(nameof(Selected));
-                var issue = IssueWorkflow.Create(Me, _clock(), result.Location, result.View);
+                Deselect();
+                var issue = IssueWorkflow.Create(People.Me, _clock(), null, null);
                 issue.Number = IssueNumbers.Next(Session.AllIssues);
                 issue.Model = Session.CurrentModel;
-                ShowEditor(NewEditor(issue, true));
+                var editor = NewEditor(issue, true);
+                editor.SetSpot(spot);
+                ShowEditor(editor);
+            });
+        }
+
+        /// <summary>From the ribbon: the same as Add, whatever state the panel is in.</summary>
+        public void AddFromRibbon()
+        {
+            if (_editor != null && _editor.IsNew && !_isCapturing) Feedback = "This note is not finished yet. Add it or throw it away, then start the next one.";
+            else if (AddIssueCommand.CanExecute(null)) AddIssueCommand.Execute(null);
+        }
+
+        void IEditorOwner.PickSpot(IssueEditorViewModel editor)
+        {
+            if (_isCapturing) return;
+            CaptureSpot(false, spot =>
+            {
+                editor.SetSpot(spot);
+                PublishMarkers();
+            });
+        }
+
+        private void CaptureSpot(bool useSelection, Action<CaptureResult> use)
+        {
+            Feedback = null;
+            IsCapturing = true;
+            var busy = RevitBusy.Watch(() => Notice = "Revit is still busy with another tool. Press Esc in the view to leave it, then click the spot for the note.");
+            _host.CaptureSpot(useSelection, prompt =>
+            {
+                busy.Stop();
+                Notice = prompt == SpotPrompt.Anywhere
+                    ? "Click the spot in the view that the note is about. Esc cancels."
+                    : "Click the element in the view that the note is about. Esc cancels.";
+            }, result =>
+            {
+                busy.Stop();
+                IsCapturing = false;
+                Notice = result.Error;
+                if (result.Error == null && !result.Cancelled) use(result);
             });
         }
 
         // ------------------------------------------------------------------ markers
 
-        /// <summary>The issues in the list (so the user's filter applies) that have a location, drawn as markers.</summary>
+        /// <summary>
+        /// The notes in the list (so the user's filter applies) that have a location, drawn as markers. The open note always
+        /// has one too: also while it is being added, so that the user sees where it goes.
+        /// </summary>
         private void PublishMarkers()
         {
             if (_markers == null) return;
             var openId = _editor?.Id;
-            var markers = Session.IsConnected
-                ? Rows.Where(r => r.Issue.Location?.Point != null && r.Issue.Location.Point.Length == 3)
-                      .Select(r => new MarkerInfo(r.Id, r.Issue.Number, r.Issue.Location.Point, r.Issue.View?.UniqueId, r.Status, r.Id == openId,
-                          r.Issue.Title, r.Issue.Body, r.Issue.Assignee, r.Issue.Priority, r.Issue.View?.Type))
-                      .ToList()
-                : new List<MarkerInfo>();
+            var markers = new List<MarkerInfo>();
+            if (Session.IsConnected)
+            {
+                markers.AddRange(Rows.Where(r => HasPoint(r.Issue)).Select(r => Marker(r.Issue, r.Id == openId, r.Issue.Title)));
+                if (_editor != null && Rows.All(r => r.Id != openId) && HasPoint(_editor.Original) && (!_editor.Original.IsOtherModel || Session.ShowOtherModels))
+                    markers.Add(Marker(_editor.Original, true, _editor.IsNew ? "New note" : _editor.Original.Title));
+            }
             _markers.Publish(markers);
         }
+
+        private static bool HasPoint(Issue issue) => issue.Location?.Point != null && issue.Location.Point.Length == 3;
+
+        private MarkerInfo Marker(Issue issue, bool isOpen, string title) =>
+            new MarkerInfo(issue.Id, issue.Number, issue.Location.Point, issue.View?.UniqueId, issue.Status, isOpen,
+                title, issue.Body, string.IsNullOrWhiteSpace(issue.Assignee) ? null : People.NameOf(issue.Assignee), issue.Priority, issue.View?.Type);
 
         /// <summary>A marker was clicked in a view: select its issue.</summary>
         public void SelectIssue(string id)
@@ -426,8 +577,10 @@ namespace Stickies.UI.ViewModels
             if (row == null) return;
             Selected = row;
             var kept = Feedback; // "the unsaved changes in ... are kept"
+            var busy = RevitBusy.Watch(() => { if (!_isCapturing) Notice = Display.BusyOpening; });
             _host.OpenView(row.Issue, result =>
             {
+                busy.Stop();
                 row.Target = result.Target;
                 if (_editor != null && _editor.Id == row.Id) _editor.Target = result.Target;
                 Feedback = Display.OpenViewMessage(row.Issue, result) ?? kept;
@@ -436,13 +589,8 @@ namespace Stickies.UI.ViewModels
 
         // ------------------------------------------------------------------ filter bar
 
-        public IReadOnlyList<Choice> Scopes { get; } = new[]
-        {
-            new Choice(ScopeActive, "Active"), new Choice(ScopeResolved, "Resolved"),
-            new Choice(ScopeClosed, "Closed"), new Choice(ScopeAll, "All")
-        };
-
-        public string Scope { get => _scope; set { if (Set(ref _scope, value ?? ScopeAll)) FilterChanged(); } }
+        /// <summary>One of <see cref="NoteScope"/>.</summary>
+        public string Scope { get => _scope; set { if (Set(ref _scope, value ?? NoteScope.Active)) FilterChanged(); } }
 
         public string SearchText { get => _search; set { if (Set(ref _search, value)) FilterChanged(); } }
 
@@ -457,7 +605,7 @@ namespace Stickies.UI.ViewModels
             {
                 if ((value ?? Anyone) == _author) return;
                 _author = value ?? Anyone;
-                UpdatePeopleChoices(reset: false); // the choice must exist before the combo box sees the value
+                People.Add(_author); // the choice must exist before the combo box sees the value
                 OnPropertyChanged();
                 FilterChanged();
             }
@@ -470,42 +618,9 @@ namespace Stickies.UI.ViewModels
             {
                 if ((value ?? Anyone) == _assignee) return;
                 _assignee = value ?? Anyone;
-                UpdatePeopleChoices(reset: false);
+                People.Add(_assignee);
                 OnPropertyChanged();
                 FilterChanged();
-            }
-        }
-
-        /// <summary>Everyone seen in this project's issues, plus the current user.</summary>
-        public IReadOnlyList<string> People =>
-            Session.Issues.SelectMany(i => new[] { i.Author, i.Assignee }.Concat((i.Comments ?? new List<IssueComment>()).Select(c => c.Author)))
-                .Concat(new[] { Me })
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p => p.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(p => p, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
-
-        /// <summary>
-        /// Author / assignee filter choices. One collection that only grows (until another project is opened): replacing
-        /// it would make the bound combo boxes write "nothing selected" back and silently clear the filter.
-        /// </summary>
-        public ObservableCollection<Choice> PeopleChoices { get; } = new ObservableCollection<Choice> { new Choice(Anyone, "Anyone") };
-
-        private void UpdatePeopleChoices(bool reset)
-        {
-            if (reset)
-                while (PeopleChoices.Count > 1) PeopleChoices.RemoveAt(PeopleChoices.Count - 1);
-
-            // Keep people a saved filter names, even when no loaded issue mentions them any more.
-            var wanted = People.Concat(new[] { _author, _assignee }.Where(p => !string.IsNullOrWhiteSpace(p)));
-            foreach (var person in wanted)
-            {
-                if (PeopleChoices.Any(c => IssueQuery.SameUser(c.Value, person))) continue;
-                var choice = new Choice(person, IssueQuery.SameUser(person, Me) ? person + " (me)" : person);
-                var index = 1;
-                while (index < PeopleChoices.Count && string.Compare(PeopleChoices[index].Value, person, StringComparison.CurrentCultureIgnoreCase) < 0) index++;
-                PeopleChoices.Insert(index, choice);
             }
         }
 
@@ -515,7 +630,7 @@ namespace Stickies.UI.ViewModels
 
         public bool HasActiveFilters => ActiveFilterCount > 0;
 
-        /// <summary>The popover's filters in words, for the line under the search: "High · by mari · for you".</summary>
+        /// <summary>The popover's filters in words, for the line under the search: "High priority · added by Mari Mets · for you".</summary>
         public string FilterSummary
         {
             get
@@ -526,8 +641,8 @@ namespace Stickies.UI.ViewModels
                 if (_low) parts.Add("Low");
                 if (parts.Count > 1) parts = new List<string> { string.Join(" or ", parts) };
                 if (parts.Count > 0) parts[0] += " priority";
-                if (!string.IsNullOrEmpty(_author)) parts.Add("by " + Display.You(_author, Me));
-                if (!string.IsNullOrEmpty(_assignee)) parts.Add("for " + Display.You(_assignee, Me));
+                if (!string.IsNullOrEmpty(_author)) parts.Add("added by " + People.You(_author));
+                if (!string.IsNullOrEmpty(_assignee)) parts.Add("for " + People.You(_assignee));
                 return parts.Count == 0 ? null : string.Join(" · ", parts);
             }
         }
@@ -541,12 +656,16 @@ namespace Stickies.UI.ViewModels
 
         public IReadOnlyList<Choice> SortColumns { get; } = new[]
         {
-            new Choice(IssueQuery.SortModified, "Last change"), new Choice(IssueQuery.SortCreated, "Created"),
+            new Choice(IssueQuery.SortModified, "Last change"), new Choice(IssueQuery.SortCreated, "Date added"),
             new Choice(IssueQuery.SortPriority, "Priority"), new Choice(IssueQuery.SortStatus, "Status"),
-            new Choice(IssueQuery.SortTitle, "Title"), new Choice(IssueQuery.SortAssignee, "Assignee")
+            new Choice(IssueQuery.SortTitle, "Title"), new Choice(IssueQuery.SortAssignee, "Who it is for")
         };
 
-        public string SortColumn { get => _sortColumn; set { if (Set(ref _sortColumn, value ?? IssueQuery.SortModified)) FilterChanged(); } }
+        public string SortColumn
+        {
+            get => _sortColumn;
+            set { if (Set(ref _sortColumn, value ?? IssueQuery.SortModified)) { OnPropertyChanged(nameof(SortDirectionText)); FilterChanged(); } }
+        }
 
         public bool SortDescending
         {
@@ -554,7 +673,23 @@ namespace Stickies.UI.ViewModels
             set { if (Set(ref _sortDescending, value)) { OnPropertyChanged(nameof(SortDirectionText)); FilterChanged(); } }
         }
 
-        public string SortDirectionText => _sortDescending ? "Descending (click for ascending)" : "Ascending (click for descending)";
+        /// <summary>What comes first now, for the button that turns the order round.</summary>
+        public string SortDirectionText
+        {
+            get
+            {
+                string first, last;
+                switch (_sortColumn)
+                {
+                    case IssueQuery.SortPriority: first = "High priority"; last = "Low priority"; break;
+                    case IssueQuery.SortStatus: first = "Closed"; last = "Open"; break;
+                    case IssueQuery.SortTitle:
+                    case IssueQuery.SortAssignee: first = "Z"; last = "A"; break;
+                    default: first = "Newest"; last = "Oldest"; break;
+                }
+                return (_sortDescending ? first : last) + " first. Click to turn the order round.";
+            }
+        }
 
         private void ClearFilters()
         {
@@ -570,7 +705,6 @@ namespace Stickies.UI.ViewModels
         private IssueFilter BuildFilter()
         {
             var filter = new IssueFilter { Text = _search, Author = NullIfEmpty(_author), Assignee = NullIfEmpty(_assignee) };
-            filter.Statuses.AddRange(StatusesIn(_scope));
             if (_high) filter.Priorities.Add(IssuePriority.High);
             if (_normal) filter.Priorities.Add(IssuePriority.Normal);
             if (_low) filter.Priorities.Add(IssuePriority.Low);
@@ -591,15 +725,12 @@ namespace Stickies.UI.ViewModels
         private void RebuildRows(bool checkTargets)
         {
             var now = _clock();
-            // Search and filters first, then the scope: the scope buttons tell how many issues each would show.
-            var filter = BuildFilter();
-            filter.Statuses.Clear();
-            var matching = IssueQuery.Apply(Session.Issues, filter, new IssueSort { Column = _sortColumn, Descending = _sortDescending });
-            ResolvedCount = matching.Count(i => i.Status == IssueStatus.Resolved);
-            ClosedCount = matching.Count(i => i.Status == IssueStatus.Closed);
+            // Search and filters first, then the scope: the scope buttons tell how many notes each would show.
+            var matching = IssueQuery.Apply(Session.Issues, BuildFilter(), new IssueSort { Column = _sortColumn, Descending = _sortDescending }, People.NameOf);
+            ForYouCount = matching.Count(i => IssueQuery.NeedsUser(i, People.Me));
+            DoneCount = matching.Count(i => i.IsDone);
             AllCount = matching.Count;
-            var statuses = StatusesIn(_scope);
-            var shown = statuses.Length == 0 ? matching : matching.Where(i => statuses.Contains(i.Status)).ToList();
+            var shown = matching.Where(i => NoteScope.Includes(_scope, i, People.Me));
             var selectedId = _selected?.Id;
 
             _rebuilding = true;
@@ -608,7 +739,7 @@ namespace Stickies.UI.ViewModels
                 Rows.Clear();
                 foreach (var issue in shown)
                 {
-                    var row = new IssueRowViewModel(issue, now, Me);
+                    var row = new IssueRowViewModel(issue, now, People);
                     if (_targets.TryGetValue(issue.Id, out var t)) row.Target = t;
                     Rows.Add(row);
                 }
@@ -625,19 +756,18 @@ namespace Stickies.UI.ViewModels
                 _editor.OnStoredChanged(Session.AllIssues.FirstOrDefault(i => i.Id == _editor.Id));
             ReopenDraft();
             DraftsChanged();
+            ExplainEmpty();
 
+            foreach (var name in new[] { nameof(EmptyTitle), nameof(EmptyText), nameof(EmptyActionText), nameof(EmptyBySearch), nameof(ForYouCount), nameof(HasForYou), nameof(DoneCount) })
+                OnPropertyChanged(name);
             OnPropertyChanged(nameof(HasRows));
             OnPropertyChanged(nameof(ShowNoIssues));
             OnPropertyChanged(nameof(ShowNoMatches));
             OnPropertyChanged(nameof(CountText));
             OnPropertyChanged(nameof(StatusText));
             OnPropertyChanged(nameof(ActiveCount));
-            OnPropertyChanged(nameof(ResolvedCount));
-            OnPropertyChanged(nameof(ClosedCount));
             OnPropertyChanged(nameof(AllCount));
             PublishMarkers();
-            OnPropertyChanged(nameof(People));
-            UpdatePeopleChoices(reset: false);
 
             if (checkTargets && Session.IsConnected && Session.Issues.Count > 0)
             {
@@ -665,12 +795,14 @@ namespace Stickies.UI.ViewModels
                 _selected = null;
                 _targets = new Dictionary<string, TargetState>();
                 Feedback = null;
-                UpdatePeopleChoices(reset: true);
+                People.Reset();
+                People.Update(Session.People, Session.Issues);
                 LoadSettings();
                 RebuildRows(checkTargets: false);
             }
             OnPropertyChanged(nameof(ShowNoIssues));
             OnPropertyChanged(nameof(ShowNoMatches));
+            CommandManager.InvalidateRequerySuggested(); // Add works at once, not at the next mouse move
         }
 
         private void LoadSettings()
@@ -681,13 +813,12 @@ namespace Stickies.UI.ViewModels
             {
                 var f = settings?.Filter ?? new IssueFilter();
                 SearchText = f.Text;
-                Scope = ScopeOf(f.Statuses);
+                Scope = NoteScope.Of(settings);
                 PriorityHigh = f.Priorities.Contains(IssuePriority.High);
                 PriorityNormal = f.Priorities.Contains(IssuePriority.Normal);
                 PriorityLow = f.Priorities.Contains(IssuePriority.Low);
                 Author = f.Author ?? Anyone;
                 AssigneeFilter = f.Assignee ?? Anyone;
-                UpdatePeopleChoices(reset: false);
                 SortColumn = settings?.Sort?.Column ?? IssueQuery.SortModified;
                 SortDescending = settings?.Sort?.Descending ?? true;
             }
@@ -703,28 +834,12 @@ namespace Stickies.UI.ViewModels
             var settings = Session.Settings;
             if (settings == null) return;
             var filter = BuildFilter();
+            if (_scope == NoteScope.Done) filter.Statuses.Add(IssueStatus.Resolved); // for a version before 0.5, which has no scopes
+            else if (_scope != NoteScope.All) filter.Statuses.AddRange(new[] { IssueStatus.Open, IssueStatus.InProgress });
+            settings.Scope = _scope;
             settings.Filter = filter;
             settings.Sort = new IssueSort { Column = _sortColumn, Descending = _sortDescending };
             Session.SaveSettings();
-        }
-
-        private static IssueStatus[] StatusesIn(string scope)
-        {
-            switch (scope)
-            {
-                case ScopeActive: return new[] { IssueStatus.Open, IssueStatus.InProgress };
-                case ScopeResolved: return new[] { IssueStatus.Resolved };
-                case ScopeClosed: return new[] { IssueStatus.Closed };
-                default: return new IssueStatus[0]; // all
-            }
-        }
-
-        private static string ScopeOf(List<IssueStatus> statuses)
-        {
-            if (statuses == null || statuses.Count == 0) return ScopeAll;
-            if (statuses.Count == 1 && statuses[0] == IssueStatus.Resolved) return ScopeResolved;
-            if (statuses.Count == 1 && statuses[0] == IssueStatus.Closed) return ScopeClosed;
-            return ScopeActive;
         }
 
         private static string NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s;

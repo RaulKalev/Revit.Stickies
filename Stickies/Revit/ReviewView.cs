@@ -37,7 +37,7 @@ namespace Stickies.Revit
             created = view == null;
             if (!created) return view;
 
-            using (var t = new Transaction(doc, "Stickies: make a 3D view for issues"))
+            using (var t = new Transaction(doc, "Stickies: make a 3D view for notes"))
             {
                 t.Start();
                 var id = original.CanViewBeDuplicated(ViewDuplicateOption.Duplicate)

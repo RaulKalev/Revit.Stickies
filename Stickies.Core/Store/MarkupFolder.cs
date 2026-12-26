@@ -10,6 +10,7 @@ namespace Stickies.Core.Store
     ///   project.json     schema version, model GUID, project name
     ///   active/          one file per open issue (&lt;id&gt;.json)
     ///   archive/         done issues by month (YYYY-MM.json)
+    ///   people/          one file per person who has opened the project: user name and real name
     ///   compact.lock     held by whichever session is archiving
     /// </code>
     /// Early builds named the folder <c>_markup</c>; such a folder is renamed to <c>_stickies</c> the first time it is
@@ -29,6 +30,7 @@ namespace Stickies.Core.Store
         public string Root { get; }
         public string ActiveDir => Path.Combine(Root, "active");
         public string ArchiveDir => Path.Combine(Root, "archive");
+        public string PeopleDir => Path.Combine(Root, "people");
         public string ProjectFile => Path.Combine(Root, "project.json");
         public string CompactLock => Path.Combine(Root, "compact.lock");
 

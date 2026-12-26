@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Session;
 
@@ -23,26 +22,20 @@ namespace Stickies.UI.ViewModels
             }
         }
 
-        /// <summary>The button text for moving an issue to <paramref name="status"/>.</summary>
-        public static string StatusAction(IssueStatus from, IssueStatus status)
+        /// <summary>The button text for moving a note to <paramref name="status"/>.</summary>
+        public static string StatusAction(IssueStatus status)
         {
             switch (status)
             {
                 case IssueStatus.InProgress: return "Start";
                 case IssueStatus.Resolved: return "Resolve";
-                case IssueStatus.Closed: return "Close";
+                case IssueStatus.Closed: return "Close note"; // the form has a "close" of its own
                 default: return "Reopen";
             }
         }
 
         public static string Priority(IssuePriority priority) =>
             priority == IssuePriority.High ? "High" : priority == IssuePriority.Low ? "Low" : "Normal";
-
-        /// <summary>"for you", "for joonas", or "by mari" when nobody has the issue.</summary>
-        public static string Who(Issue issue, string me) =>
-            string.IsNullOrWhiteSpace(issue.Assignee) ? "by " + You(issue.Author, me) : "for " + You(issue.Assignee, me);
-
-        public static string You(string person, string me) => IssueQuery.SameUser(person, me) ? "you" : person;
 
         /// <summary>"just now", "5 min ago", "3 h ago", "yesterday", "Mon 09:30", "14 Oct", "14 Oct 2025".</summary>
         public static string When(DateTimeOffset at, DateTimeOffset now)
@@ -63,7 +56,9 @@ namespace Stickies.UI.ViewModels
 
         public static string OtherModel(Issue issue) => "Added in " + (string.IsNullOrWhiteSpace(issue.Model?.Name) ? "another model" : issue.Model.Name);
 
-        /// <summary>What to tell the user after opening an issue's view (null when all went well).</summary>
+        public const string BusyOpening = "Revit is still busy with another tool. Press Esc in the view to leave it, and the note's view opens.";
+
+        /// <summary>What to tell the user after opening a note's view (null when all went well).</summary>
         public static string OpenViewMessage(Issue issue, OpenViewResult result) =>
             issue.IsOtherModel && result.Target.HasFlag(TargetState.ViewMissing)
                 ? OtherModel(issue) + ". Open that model to see its view."
