@@ -24,10 +24,49 @@ namespace Stickies.UiHarness
         public List<string> Opened { get; } = new List<string>();
         public int TargetChecks { get; private set; }
 
-        public void CaptureNewIssue(Action<CaptureResult> done)
+        /// <summary>An element is selected in Revit.</summary>
+        public bool HasSelection { get; set; }
+
+        /// <summary>One of Revit's own tools runs: nothing is answered until <see cref="Continue"/>.</summary>
+        public bool IsBusy { get; set; }
+
+        /// <summary>The user takes their time to click the spot: it comes with <see cref="Continue"/>.</summary>
+        public bool WaitForClick { get; set; }
+
+        public SpotPrompt Prompt { get; set; }
+
+        private Action _waiting;
+
+        /// <summary>The user leaves the tool, or clicks the spot.</summary>
+        public void Continue()
         {
-            var result = NextCapture();
-            _dispatcher.BeginInvoke(new Action(() => done(result)));
+            var next = _waiting;
+            _waiting = null;
+            next?.Invoke();
+        }
+
+        public void CaptureSpot(bool useSelection, Action<SpotPrompt> asking, Action<CaptureResult> done)
+        {
+            Answer(() =>
+            {
+                if (useSelection && HasSelection)
+                {
+                    var selected = NextCapture();
+                    selected.FromSelection = true;
+                    done(selected);
+                    return;
+                }
+                asking(Prompt);
+                Action click = () => done(NextCapture());
+                if (WaitForClick) _waiting = click;
+                else _dispatcher.BeginInvoke(click);
+            });
+        }
+
+        private void Answer(Action answer)
+        {
+            if (IsBusy) _waiting = answer;
+            else _dispatcher.BeginInvoke(answer);
         }
 
         public void OpenView(Issue issue, Action<OpenViewResult> done)
@@ -37,7 +76,7 @@ namespace Stickies.UiHarness
             var result = target.HasFlag(TargetState.ViewMissing)
                 ? new OpenViewResult { Target = target, Message = "The view \"" + issue.View?.Name + "\" no longer exists in this model." }
                 : new OpenViewResult { Opened = true, Target = target };
-            _dispatcher.BeginInvoke(new Action(() => done(result)));
+            Answer(() => done(result));
         }
 
         public void CheckTargets(IReadOnlyList<Issue> issues, Action<IReadOnlyDictionary<string, TargetState>> done)

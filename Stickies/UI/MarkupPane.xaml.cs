@@ -16,29 +16,30 @@ namespace Stickies.UI
     /// <summary>
     /// The pane's UI, placed into the shell's host on every load (see Shell/PaneShell). Everything in here is reloadable.
     /// Bound to <see cref="PaneViewModel"/>; code-behind handles appearance, list gestures, where the list and the issue go
-    /// for the pane's size (<see cref="PaneLayout"/>) and the folder picker only.
+    /// for the pane's size (<see cref="PaneLayout"/>), menus and the folder picker only.
     /// </summary>
     public partial class MarkupPane : UserControl
     {
         private readonly ThemeManager _theme;
         private readonly OverlayState _overlay;
 
-        public MarkupPane(OverlayState overlay, MarkupSession session, IRevitHost host, IMarkerSink markers = null, string me = null)
+        public MarkupPane(OverlayState overlay, MarkupSession session, IRevitHost host, IMarkerSink markers = null)
         {
             _overlay = overlay ?? throw new ArgumentNullException(nameof(overlay));
-            ViewModel = new PaneViewModel(session, host, me ?? Environment.UserName, markers);
+            ViewModel = new PaneViewModel(session, host, markers);
             InitializeComponent();
             DataContext = ViewModel;
             _theme = new ThemeManager(this);
             _theme.ApplyTheme();
+            ViewModel.ShowTips = !_theme.Preferences.TipsRead;
 
-            UpdateMarkersButton();
+            UpdateShowButton();
             // Subscribe only while shown, so a pane left behind by a hot reload does not stay subscribed.
             Loaded += (s, e) =>
             {
                 _overlay.Changed -= OnOverlayChanged;
                 _overlay.Changed += OnOverlayChanged;
-                UpdateMarkersButton();
+                UpdateShowButton();
                 ApplyTextSize();
             };
             Unloaded += (s, e) => _overlay.Changed -= OnOverlayChanged;
@@ -70,6 +71,16 @@ namespace Stickies.UI
         {
             // Between two issues only the text changes; the places are set when the first one opens and the last one closes.
             if (e.PropertyName == nameof(PaneViewModel.HasEditor)) ArrangeParts();
+            if (e.PropertyName == nameof(PaneViewModel.HasRows)) UpdateTips();
+            if (e.PropertyName == nameof(PaneViewModel.ShowTips))
+            {
+                UpdateTips();
+                if (_theme.Preferences.TipsRead == ViewModel.ShowTips)
+                {
+                    _theme.Preferences.TipsRead = !ViewModel.ShowTips;
+                    _theme.Save();
+                }
+            }
             if (e.PropertyName != nameof(PaneViewModel.Editor) || ViewModel.Editor == null) return;
 
             EditorScroll.ScrollToTop();
@@ -155,11 +166,16 @@ namespace Stickies.UI
             // Little height but plenty of width: the next step stands beside the issue instead of under it.
             var beside = low && wide;
             DockPanel.SetDock(ActionBar, beside ? Dock.Right : Dock.Bottom);
-            ActionBar.MaxWidth = beside ? 150 : double.PositiveInfinity;
+            ActionBar.MaxWidth = beside ? Math.Max(150, Math.Min(250, width * 0.2)) : double.PositiveInfinity;
             ActionBar.BorderThickness = beside ? new Thickness(1, 0, 0, 0) : new Thickness(0, 1, 0, 0);
             DockPanel.SetDock(SaveButton, beside ? Dock.Top : Dock.Left);
             DockPanel.SetDock(CancelButton, beside ? Dock.Top : Dock.Left);
             DockPanel.SetDock(DiscardButton, beside ? Dock.Top : Dock.Right);
+            DockPanel.SetDock(DeleteButton, beside ? Dock.Top : Dock.Right);
+
+            ShowText.Visibility = width >= PaneLayout.HeaderTextFits ? Visibility.Visible : Visibility.Collapsed;
+            TipsCard.MaxHeight = Math.Max(112, height * (single ? 0.25 : 0.4)); // the list stays in sight, and the tips scroll
+            UpdateTips();
 
             BackButton.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
             CloseButton.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
@@ -167,6 +183,13 @@ namespace Stickies.UI
             // One filled button at a time: with an issue open that is its next step.
             AddButton.Style = (Style)FindResource(hasEditor ? "Button.Secondary" : "Button.Primary");
         }
+
+        /// <summary>
+        /// "How it works" stands above the list; in a wide pane it takes the empty place beside it (XAML). While a note is
+        /// open it waits.
+        /// </summary>
+        private void UpdateTips() =>
+            TipsCard.Visibility = ViewModel.ShowTips && !ViewModel.HasEditor && Arrangement != PaneArrangement.SideBySide ? Visibility.Visible : Visibility.Collapsed;
 
         private void PartsSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
         {
@@ -190,7 +213,7 @@ namespace Stickies.UI
             ScopeBar.Margin = oneRow ? new Thickness(10, 0, 0, 0) : new Thickness(0, 8, 0, 0);
 
             var counts = width >= PaneLayout.CountsFit ? Visibility.Visible : Visibility.Collapsed;
-            ActiveCountText.Visibility = ResolvedCountText.Visibility = ClosedCountText.Visibility = AllCountText.Visibility = counts;
+            ForYouCountText.Visibility = ActiveCountText.Visibility = DoneCountText.Visibility = AllCountText.Visibility = counts;
         }
 
         private void EditorPart_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -218,13 +241,6 @@ namespace Stickies.UI
                 ViewModel.OpenView(ViewModel.Selected);
                 e.Handled = true;
             }
-        }
-
-        private void PeopleList_Pick(object sender, MouseButtonEventArgs e)
-        {
-            var item = ItemsControl.ContainerFromElement(PeopleList, e.OriginalSource as DependencyObject) as ListBoxItem;
-            if (item?.DataContext is string person) ViewModel.Editor?.AssignTo(person);
-            PeopleButton.IsChecked = false;
         }
 
         // ------------------------------------------------------------------ keyboard
@@ -267,29 +283,48 @@ namespace Stickies.UI
 
         // ------------------------------------------------------------------ header
 
-        private void OnOverlayChanged(object sender, EventArgs e) => UpdateMarkersButton();
+        private void OnOverlayChanged(object sender, EventArgs e) => UpdateShowButton();
 
-        private void UpdateMarkersButton()
+        private void UpdateShowButton()
         {
-            var on = _overlay.IsVisible;
-            MarkersButton.IsChecked = on;
-            MarkersIcon.Kind = on ? PackIconKind.EyeOutline : PackIconKind.EyeOffOutline;
-            MarkersButton.ToolTip = on ? "Markers are shown on views (click to hide)" : "Markers are hidden (click to show on views)";
-
-            var cards = _overlay.ShowCards;
-            CardsButton.IsChecked = cards;
-            CardsIcon.Kind = cards ? PackIconKind.NoteTextOutline : PackIconKind.NoteOutline;
-            CardsButton.ToolTip = !cards ? "Show every issue as a sticky-note card in the view it was created in (clicking a marker always shows its card)"
-                : on ? "Cards are shown in each issue's own view (click to hide)"
-                : "Cards are on, but show only while markers are shown";
+            var markers = _overlay.IsVisible;
+            var cards = markers && _overlay.ShowCards;
+            ShowIcon.Kind = cards ? PackIconKind.NoteTextOutline : markers ? PackIconKind.EyeOutline : PackIconKind.EyeOffOutline;
+            ShowText.Text = cards ? "Cards" : markers ? "Markers" : "Hidden";
+            ShowButton.ToolTip = "What the views show: " +
+                (cards ? "markers and the text of the notes" : markers ? "a marker for every note" : "no markers") + ". Click to change it.";
         }
 
-        private void Menu_Click(object sender, RoutedEventArgs e)
+        private void Show_Click(object sender, RoutedEventArgs e) => OpenMenu(ShowButton);
+
+        private void ShowMenu_Opened(object sender, RoutedEventArgs e)
         {
-            PaneMenu.PlacementTarget = MenuButton;
-            PaneMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-            PaneMenu.IsOpen = true;
+            var markers = _overlay.IsVisible;
+            var cards = markers && _overlay.ShowCards;
+            void Mark(MenuItem item, PackIcon check, bool chosen)
+            {
+                check.Visibility = chosen ? Visibility.Visible : Visibility.Hidden;
+                System.Windows.Automation.AutomationProperties.SetItemStatus(item, chosen ? "Chosen" : "");
+            }
+            Mark(ShowMarkersItem, ShowMarkersCheck, markers && !cards);
+            Mark(ShowCardsItem, ShowCardsCheck, cards);
+            Mark(ShowNothingItem, ShowNothingCheck, !markers);
         }
+
+        private void ShowMarkers_Click(object sender, RoutedEventArgs e) => _overlay.Show(true, false);
+
+        private void ShowCards_Click(object sender, RoutedEventArgs e) => _overlay.Show(true, true);
+
+        private void ShowNothing_Click(object sender, RoutedEventArgs e) => _overlay.Show(false, _overlay.ShowCards);
+
+        private static void OpenMenu(Button button)
+        {
+            button.ContextMenu.PlacementTarget = button;
+            button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            button.ContextMenu.IsOpen = true;
+        }
+
+        private void Menu_Click(object sender, RoutedEventArgs e) => OpenMenu(MenuButton);
 
         private void Menu_Opened(object sender, RoutedEventArgs e)
         {
@@ -297,14 +332,13 @@ namespace Stickies.UI
             ThemeIcon.Kind = _theme.IsDarkMode ? PackIconKind.WhiteBalanceSunny : PackIconKind.WeatherNight;
             OpenFolderItem.IsEnabled = ReloadItem.IsEnabled = Session.IsConnected;
             OpenFolderItem.ToolTip = Session.FolderPath;
+            TipsItem.IsEnabled = Session.IsConnected;
             ChangeFolderItem.IsEnabled = Session.IsConnected || Session.NeedsFolder || Session.HasError;
         }
 
         private void Reload_Click(object sender, RoutedEventArgs e) => Session.Reload();
 
-        private void ToggleMarkers_Click(object sender, RoutedEventArgs e) => _overlay.Toggle();
-
-        private void ToggleCards_Click(object sender, RoutedEventArgs e) => _overlay.ToggleCards();
+        private void Tips_Click(object sender, RoutedEventArgs e) => ViewModel.OpenTips();
 
         private void ToggleTheme_Click(object sender, RoutedEventArgs e) => _theme.ToggleTheme();
 
@@ -330,7 +364,7 @@ namespace Stickies.UI
         {
             using (var dialog = new System.Windows.Forms.FolderBrowserDialog
             {
-                Description = "Choose the project's shared folder. Issues go into its _stickies folder.",
+                Description = "Choose the project's shared folder. The notes go into a folder named _stickies in it.",
                 ShowNewFolderButton = true
             })
             {

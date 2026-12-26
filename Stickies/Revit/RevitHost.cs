@@ -28,32 +28,32 @@ namespace Stickies.Revit
 
         // ------------------------------------------------------------------ capture
 
-        public void CaptureNewIssue(Action<CaptureResult> done)
+        public void CaptureSpot(bool useSelection, Action<SpotPrompt> asking, Action<CaptureResult> done)
         {
             _requests.Post(app =>
             {
                 CaptureResult result;
-                try { result = Capture(app.ActiveUIDocument); }
+                try { result = Capture(app.ActiveUIDocument, useSelection, asking); }
                 catch (Exception ex)
                 {
                     AppLog.Error("Capturing a new issue failed", ex);
-                    result = new CaptureResult { Error = "Could not read the view: " + ex.Message };
+                    result = new CaptureResult { Error = "The view could not be read: " + ex.Message };
                 }
                 done(result);
             });
         }
 
-        private static CaptureResult Capture(UIDocument uidoc)
+        private static CaptureResult Capture(UIDocument uidoc, bool useSelection, Action<SpotPrompt> asking)
         {
             if (uidoc == null || uidoc.Document.IsFamilyDocument) return new CaptureResult { Error = "Open a project first." };
             var doc = uidoc.Document;
             var view = uidoc.ActiveView;
-            if (!IsReviewable(view)) return new CaptureResult { Error = "Open a plan, section, elevation, drafting or 3D view to add an issue there." };
+            if (!IsReviewable(view)) return new CaptureResult { Error = "Notes cannot be placed in this view. Open a plan, section, elevation, drafting or 3D view first." };
 
             // 1. Something selected: the issue is about that element.  2. Plans: click any spot.  3. Else: click a spot on an element.
             XYZ point = null;
             Element element = null;
-            var selected = uidoc.Selection.GetElementIds().Select(doc.GetElement).FirstOrDefault(e => e != null);
+            var selected = !useSelection ? null : uidoc.Selection.GetElementIds().Select(doc.GetElement).FirstOrDefault(e => e != null);
             if (selected != null)
             {
                 element = selected;
@@ -63,17 +63,19 @@ namespace Stickies.Revit
 
             if (point == null)
             {
-                const string prompt = "Stickies: click the spot for the new issue (Esc cancels).";
+                selected = null;
+                var anywhere = view.SketchPlane != null && !(view is View3D);
                 try
                 {
                     PickState.Active = true;
-                    if (view.SketchPlane != null && !(view is View3D))
+                    asking?.Invoke(anywhere ? SpotPrompt.Anywhere : SpotPrompt.OnElement);
+                    if (anywhere)
                     {
-                        point = uidoc.Selection.PickPoint(prompt);
+                        point = uidoc.Selection.PickPoint("Stickies: click the spot for the new note (Esc cancels).");
                     }
                     else
                     {
-                        var picked = uidoc.Selection.PickObject(ObjectType.PointOnElement, prompt);
+                        var picked = uidoc.Selection.PickObject(ObjectType.PointOnElement, "Stickies: click the element the new note is about (Esc cancels).");
                         point = picked.GlobalPoint;
                         if (picked.LinkedElementId == ElementId.InvalidElementId) element = doc.GetElement(picked.ElementId);
                     }
@@ -88,7 +90,7 @@ namespace Stickies.Revit
                 }
             }
 
-            if (point == null) return new CaptureResult { Error = "Could not find a point for the issue." };
+            if (point == null) return new CaptureResult { Error = "No spot was found for the note. Try clicking somewhere else." };
 
             return new CaptureResult
             {
@@ -98,7 +100,8 @@ namespace Stickies.Revit
                     ElementUniqueId = element?.UniqueId,
                     ElementCategory = element?.Category?.Name
                 },
-                View = CaptureView(uidoc, view)
+                View = CaptureView(uidoc, view),
+                FromSelection = selected != null
             };
         }
 
@@ -162,7 +165,7 @@ namespace Stickies.Revit
                 catch (Exception ex)
                 {
                     AppLog.Error("Opening the issue's view failed", ex);
-                    result = new OpenViewResult { Message = "Could not open the view: " + ex.Message };
+                    result = new OpenViewResult { Message = "The view could not be opened: " + ex.Message };
                 }
                 done(result);
             });
@@ -180,7 +183,7 @@ namespace Stickies.Revit
             if (view == null)
                 return new OpenViewResult { Target = target | TargetState.ViewMissing, Message = "The view \"" + saved?.Name + "\" no longer exists in this model." };
             if (byName) notes.Add("The original view was replaced; opened \"" + view.Name + "\" by its name.");
-            if (target.HasFlag(TargetState.ElementMissing)) notes.Add("The element this issue is about no longer exists.");
+            if (target.HasFlag(TargetState.ElementMissing)) notes.Add("The element this note is about no longer exists.");
 
             // An issue made in a 3D view is shown in a 3D view of the user's own, so that restoring it does not change a
             // colleague's view or one set up for a sheet.
@@ -207,7 +210,7 @@ namespace Stickies.Revit
             // in one undoable change.
             if (mayChange && view is View3D view3D)
             {
-                using (var t = new Transaction(doc, "Stickies: restore issue view"))
+                using (var t = new Transaction(doc, "Stickies: show a note's view"))
                 {
                     try
                     {

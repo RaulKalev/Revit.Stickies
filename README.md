@@ -16,9 +16,9 @@ The notes are drawn on top of the view and never become part of the model. They 
 never end up on a client drawing.
 
 <p>
-  <img src="docs/images/issue-list.png" width="300" alt="The Stickies pane with a list of issues">
+  <img src="docs/images/issue-list.png" width="300" alt="The Stickies pane with a list of notes">
   &nbsp;
-  <img src="docs/images/issue-details.png" width="300" alt="An issue open in the Stickies pane">
+  <img src="docs/images/issue-details.png" width="300" alt="A note open in the Stickies pane">
 </p>
 
 ## Install
@@ -39,22 +39,30 @@ arranges itself to fit. At the side of the screen the open note sits under the l
 list, and in a small pane it takes the list's place until you go back. Drag the line between the two to give either
 one more room. Stickies remembers it.
 
-<img src="docs/images/docked-at-the-bottom.png" width="880" alt="The pane docked at the bottom, with the issue beside the list">
+<img src="docs/images/docked-at-the-bottom.png" width="880" alt="The pane docked at the bottom, with the note beside the list">
 
-The first time you open a project, Stickies asks where to keep its notes. Pick **Create next to the model** and a
+The first time you open a project, Stickies asks where to keep its notes. Pick **Keep notes next to the model** and a
 `_stickies` folder is made next to the model file. For a workshared model, that's next to the central file. Everyone
-who opens the model from the same Dropbox folder then shares the same notes. If the model isn't in a folder (for
-example a cloud model), choose the project's shared folder yourself. Stickies remembers it for this model on your
-computer. If the model is later moved, or saved under another name, it may ask once more.
+who opens the model from the same Dropbox folder then shares the same notes. If the model isn't in a folder this
+computer can reach (for example a cloud model), Stickies says so and asks for the project's shared folder instead. It
+remembers your choice for this model on your computer. If the model is later moved, or saved under another name, it may
+ask once more.
 
 <img src="docs/images/first-time-setup.png" width="300" alt="Choosing where to keep the notes">
+
+A short **How Stickies works** stands above the list until you press **Got it**. The **⋯** menu brings it back.
 
 ## Adding a note
 
 1. Open the view where you see the problem.
-2. Click **Add** in the pane.
-3. Click the spot in the view, or select the element first if the note is about one element.
-4. Give it a title, and if you like some details, a priority and who should look at it. Then click **Add issue**.
+2. Click **Add** in the pane, or **Add note** on the ribbon. If an element is already selected, the note goes on that
+   element. Otherwise the pane asks you to click the spot in the view.
+3. Write what needs attention. If you like, add details, a priority and who should fix it. Then click **Add note**.
+
+The form says where the note goes, and its marker is already in the view. If you clicked the wrong spot, **Change** lets
+you click again. Colleagues are listed by their real names once they have opened the project with Stickies.
+
+The ribbon's **Add note** can have a key of its own in Revit's *Keyboard Shortcuts* (type `KS`).
 
 Stickies remembers the view as you saw it: its zoom, and for 3D views the camera angle and the section box (or that
 there was none). Anyone who
@@ -65,15 +73,22 @@ typed. A new note waits in a line above the list (**Continue** opens it again, t
 brings it back if that was a mistake), and a note with unsaved changes says **Not saved**. Unfinished text is kept until
 you close Revit.
 
-<img src="docs/images/new-issue.png" width="300" alt="Adding a new issue">
+<img src="docs/images/new-issue.png" width="300" alt="Adding a new note">
 
 ## Working through notes
 
-- **Click** a note to read it or add a comment. The **pencil** changes its title, details, priority or assignee.
-- **Double-click** a note (or press Enter) to jump to its view.
-- Move it along with the buttons under the open note, which are always in sight: **Start**, **Resolve** and **Reopen**.
-  Whoever created a note **closes** it once they've checked the fix.
-- Each line in the list shows the note's number in the colour of its marker, its status, and who it's for. Notes assigned to you say **for you**.
+**For you** lists what is waiting for you: notes you should fix, and your own notes that somebody has fixed and you should
+check. The number is on the ribbon button too, so you see it with the pane closed.
+
+- **Click** a note to read it or add a comment. The **pencil** changes its text, its priority or who it is for.
+- **Double-click** a note (or press Enter, or **Go to view**) to jump to its place in the model.
+- The buttons under the open note move it along, and a line above them says whose turn it is. **Start** shows the others
+  that you're working on it. **Resolve** says it's fixed, and the person who added the note is asked to check it. They
+  then press **Close note**, or **Reopen** if something is missing. Your own notes you can close straight away.
+- A note nobody has yet becomes yours when you press **Start** or **Resolve**.
+- Added a note by mistake? Press the pencil and then **Delete note**. That works for your own notes until somebody else has worked
+  on them, and **Undo** brings the note back.
+- Each line in the list shows the note's number in the colour of its marker, its status, and who it's for.
 - A note made in a 3D view opens in a 3D view of your own, named *Stickies - (your Revit user name)*, which looks the
   same. The view it was made in stays as its owner left it. Stickies makes your view the first time it's needed, and
   you can delete it whenever you like.
@@ -89,25 +104,25 @@ it was when the note was made. While you're using a Revit tool, such as placing 
 clicks alone.
 
 Markers show in the view where the note was made. Notes made in a 3D view also show in any other view that shows
-their spot. Use the **eye** button
-on the ribbon or in the pane to hide or show them.
+their spot. The button at the top of the pane says what your views show: **Markers**, **Cards** or nothing (**Hidden**).
+The **eye** on the ribbon hides and shows the markers too.
 
 <img src="docs/images/markers.png" width="620" alt="Numbered markers in their status colours">
 
 ### Notes as cards
 
-Clicking a marker shows its note as a sticky-note card next to it. Turn on **Cards** (the note button at the top of
-the pane) to see every note's card at once, next to its marker, with its title, the start of its details and who it is assigned to. Cards show only in the view the note was
-made in, and only while markers are on. Click a card to open its note, double-click it to jump to its view. Like the markers, cards are never printed or
+Clicking a marker shows its note as a sticky-note card next to it. Choose **Markers and cards** at the top of the pane to
+see every note's card at once, next to its marker, with its title, the start of its details and who it is for. Cards show
+only in the view the note was made in. Click a card to open its note, double-click it to jump to its view. Like the markers, cards are never printed or
 exported.
 
 <img src="docs/images/cards.png" width="620" alt="Sticky-note cards next to their markers">
 
 ## Finding notes
 
-Search by any word in a note, its comments, the view name or a person. Switch between **Active**, **Resolved**,
-**Closed** and **All**; each shows how many notes it holds. The filter button narrows the list by priority, author or
-assignee, and sorts it. While a filter is on, a line above the list says which. The markers in your views follow the same
+Search by any word in a note, its comments, the view name or a person. Switch between **For you**, **Active** (open or in
+progress), **Done** (resolved or closed) and **All**; each shows how many notes it holds. The filter button narrows the
+list by priority, who added a note or who it is for, and sorts it. While a filter is on, a line above the list says which. The markers in your views follow the same
 filter.
 
 <img src="docs/images/filters.png" width="260" alt="Filters and sort">
@@ -117,10 +132,12 @@ project, and never shared.
 
 ## When two people edit the same note
 
-Notes update live: when a colleague adds or changes one, it appears as soon as Dropbox has synced it. If you're editing a note that
-someone else just changed, Stickies won't overwrite their change. It tells you, and **Reload** shows their version.
+Notes update live: when a colleague adds or changes one, it appears as soon as Dropbox has synced it. If someone else
+changes the note you're editing, Stickies keeps both: what they changed appears, and what you typed stays. Only when you
+both changed the same field, such as the title, do you have to choose. **Save** keeps yours, **Use theirs** takes
+theirs.
 
-<img src="docs/images/someone-else-changed-it.png" width="300" alt="Someone else changed this issue">
+<img src="docs/images/someone-else-changed-it.png" width="300" alt="Someone else changed the same title">
 
 ## Light or dark
 
@@ -138,10 +155,14 @@ P123 School/            the project's Dropbox folder, next to the model
     project.json        which model the folder was set up for
     active/             one small file per note
     archive/            done notes, one file per month (2026-10.json, ...)
+    people/             the names of the people who use Stickies on this project
 ```
 
 Each note is a plain JSON file, so the folder can be backed up, synced or read by other tools. The format is
 described in [docs/DATA-FORMAT.md](docs/DATA-FORMAT.md).
+
+Stickies knows people by their Windows user name. To show real names, it writes yours, as Windows knows it, into the
+`people/` folder when you open the project. Only people who can open the project folder can see it.
 
 The **⋯** menu at the top of the pane opens the folder, or switches this model to another one.
 
@@ -152,7 +173,7 @@ kept the old file beside it.
 
 **Tidying up.** Once a note is resolved or closed and nobody has touched it for a week, Stickies moves it from
 `active/` into that month's archive file. That keeps the active folder small. Archived notes still show in the list
-(under **Resolved**, **Closed** and **All**). Reopening one, or adding a comment, brings it back.
+(under **Done** and **All**). Reopening one, or adding a comment, brings it back.
 
 **Sync conflicts.** When two people change the same file before Dropbox has synced, Dropbox keeps both and names one
 *"conflicted copy"*. Stickies never loads those copies. It tells you at the bottom of the pane, and **Open folder**
@@ -165,7 +186,7 @@ While the Stickies pane has focus:
 | Keys | Does |
 | --- | --- |
 | Ctrl+F | Search |
-| Enter | Open the selected note's view |
+| Enter | Go to the selected note's view |
 | Ctrl+Enter | Save the open note, or post the comment you are typing |
 | Esc | Clear the search, stop editing, or close the open note (what you typed is kept) |
 | F5 | Reload the notes |

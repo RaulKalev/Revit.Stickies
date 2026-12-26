@@ -10,14 +10,21 @@ namespace Stickies.Core.Store
     /// <summary>A file in <c>active/</c> that was not loaded, and why.</summary>
     public sealed class SkippedFile
     {
-        public SkippedFile(string path, string reason)
+        public SkippedFile(string path, string reason, bool isCopy = false)
         {
             Path = path;
             Reason = reason;
+            IsCopy = isCopy;
         }
 
         public string Path { get; }
         public string Reason { get; }
+
+        /// <summary>
+        /// A second version of a note or archive file, as Dropbox makes when two people change one file at the same time
+        /// ("&lt;id&gt; (Joonas's conflicted copy 2026-10-14).json").
+        /// </summary>
+        public bool IsCopy { get; }
     }
 
     public sealed class IssueLoadResult
@@ -38,8 +45,7 @@ namespace Stickies.Core.Store
 
     /// <summary>
     /// Reads and writes one project's <see cref="MarkupFolder"/>. Plain file I/O with no Revit dependency, safe to call
-    /// from any thread. Writes are atomic. An issue's status change rewrites only its own file, and nothing here
-    /// deletes from <c>active/</c> (only the compactor does).
+    /// from any thread. Writes are atomic. An issue's status change rewrites only its own file.
     /// </summary>
     public sealed class IssueStore
     {
@@ -85,7 +91,8 @@ namespace Stickies.Core.Store
                 var id = Path.GetFileNameWithoutExtension(path);
                 if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || !IssueId.IsValid(id))
                 {
-                    result.Skipped.Add(new SkippedFile(path, "Not an issue file (for example a sync conflict copy)."));
+                    var isCopy = id.Length > IssueId.Length && IssueId.IsValid(id.Substring(0, IssueId.Length));
+                    result.Skipped.Add(new SkippedFile(path, isCopy ? "Another version of a note" : "Not a note", isCopy));
                     continue;
                 }
 
@@ -93,7 +100,7 @@ namespace Stickies.Core.Store
                 {
                     var issue = Read(path);
                     if (issue == null || issue.Id != id)
-                        result.Skipped.Add(new SkippedFile(path, "The file's id does not match its name."));
+                        result.Skipped.Add(new SkippedFile(path, "The note in it belongs to another file"));
                     else
                         result.Issues.Add(issue);
                 }
@@ -135,7 +142,9 @@ namespace Stickies.Core.Store
                 if (path.EndsWith(AtomicFile.TempExtension, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!ArchiveName.IsMatch(Path.GetFileName(path)))
                 {
-                    skipped?.Add(new SkippedFile(path, "Not an archive file (for example a sync conflict copy)."));
+                    var name = Path.GetFileName(path);
+                    var isCopy = name.Length > 12 && ArchiveName.IsMatch(name.Substring(0, 7) + ".json");
+                    skipped?.Add(new SkippedFile(path, isCopy ? "Another version of a month's done notes" : "Not an archive file", isCopy));
                     continue;
                 }
                 try
@@ -181,6 +190,22 @@ namespace Stickies.Core.Store
             Directory.CreateDirectory(Folder.ActiveDir);
             AtomicFile.WriteAllText(Folder.IssuePath(issue.Id), MarkupJson.Serialize(issue));
             issue.IsArchived = false; // a saved archived issue (reopened, commented) is active again; the archive copy is ignored
+            return SaveOutcome.Saved;
+        }
+
+        /// <summary>
+        /// Deletes an issue's file. As with <see cref="Save"/>, nothing happens when somebody changed the issue since the
+        /// caller loaded it. Saving the issue again brings it back.
+        /// </summary>
+        public SaveOutcome Delete(string id, DateTimeOffset expectedModified)
+        {
+            if (!IssueId.IsValid(id)) throw new ArgumentException("Invalid issue id: " + id, nameof(id));
+            var current = Load(id);
+            if (current == null) return SaveOutcome.Saved; // gone already
+            if (!Timestamp.SameSecond(current.Modified, expectedModified)) return SaveOutcome.Conflict;
+            if (LoadArchive().Any(i => i.Id == id))
+                throw new InvalidOperationException("The note has been in the archive, where it would show up again. Close it instead.");
+            File.Delete(Folder.IssuePath(id));
             return SaveOutcome.Saved;
         }
 

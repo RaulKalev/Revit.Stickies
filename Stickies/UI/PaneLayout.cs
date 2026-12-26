@@ -25,9 +25,12 @@ namespace Stickies.UI
         public const double ToolbarInOneRow = 540;
 
         /// <summary>From this list width the status buttons have room for their counts.</summary>
-        public const double CountsFit = 300;
+        public const double CountsFit = 290;
 
-        /// <summary>From this issue width "Open view" is written out.</summary>
+        /// <summary>From this pane width the header says in words what the views show.</summary>
+        public const double HeaderTextFits = 330;
+
+        /// <summary>From this issue width "Go to view" is written out.</summary>
         public const double ButtonTextFits = 290;
 
         public static PaneArrangement Choose(double width, double height) =>

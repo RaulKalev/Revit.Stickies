@@ -14,6 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MaterialDesignThemes.Wpf;
+using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Core.Store;
 using Stickies.Overlay;
@@ -30,7 +31,7 @@ namespace Stickies.UiHarness
     /// </summary>
     public static class Program
     {
-        private const string Me = "raul";
+        private const string Me = "raul", MyName = "Raul Saar";
         private static readonly StringBuilder Log = new StringBuilder();
         private static int _failures;
         private static string _out;
@@ -82,8 +83,8 @@ namespace Stickies.UiHarness
             window.Show();
 
             var overlay = new OverlayState();
-            var session = new MarkupSession(dispatcher, overlay, settingsStore);
-            var pane = new MarkupPane(overlay, session, host, markers, Me);
+            var session = new MarkupSession(dispatcher, overlay, settingsStore, Me, () => MyName);
+            var pane = new MarkupPane(overlay, session, host, markers);
             shellHost.Content = pane;
             var vm = pane.ViewModel;
             Pump();
@@ -99,34 +100,79 @@ namespace Stickies.UiHarness
             var settingsKey = LocalSettingsStore.KeyFor(model.ModelGuid, model.Location);
             session.SetModel(model);
             Pump();
-            Check(session.NeedsFolder && session.CanCreateNextToModel, "no _stickies yet: asks where to keep issues");
+            Check(session.NeedsFolder && session.CanCreateNextToModel && Find(pane, "Keep notes next to the model") != null, "no _stickies yet: asks where to keep the notes");
             Capture(pane, "02_needs_folder_dark.png");
-            Click(pane, "Create next to the model");
+            session.SetModel(new ActiveModel { Title = "P123_EN", ModelGuid = model.ModelGuid, ModelPath = Path.Combine(work, "Not here", "P123_EN.rvt"), DocumentKey = "doc-0" });
+            Pump();
+            Check(!session.CanCreateNextToModel && session.WhyNotNextToModel.Contains("cannot be reached") && Find(pane, "Keep notes next to the model") == null && Find(pane, "Choose the shared folder…") != null,
+                "setup: a model folder this computer cannot reach is not offered, and the reason is said");
+            Capture(pane, "28_setup_unreachable_dark.png");
+            session.SetModel(model);
+            Pump();
+            Click(pane, "Keep notes next to the model");
             Check(WaitFor(() => session.IsConnected), "create next to the model connects");
             var root = Path.Combine(dropbox, "_stickies");
             var colleague = new IssueStore(new MarkupFolder(root));
             Check(colleague.ReadProject()?.ModelGuid == model.ModelGuid, "project.json names the model");
-            Check(vm.ShowNoIssues, "empty project shows 'No issues yet'");
+            Check(vm.ShowNoIssues && vm.Scope == "active", "empty project shows 'No notes yet'");
+            Check(Shown(pane, "TipsCard"), "tips: shown the first time");
             Capture(pane, "03_no_issues_dark.png");
+            var peopleFile = Path.Combine(root, "people", Me + ".json");
+            Check(WaitFor(() => File.Exists(peopleFile)) && File.ReadAllText(peopleFile).Contains(MyName), "people: this user's real name is kept with the project");
+            var people = new PeopleStore(new MarkupFolder(root));
+            people.Register("joonas", "Joonas Tamm");
+            people.Register("mari", "Mari Mets");
+            session.Reload();
+            Check(WaitFor(() => vm.People.AssigneeChoices.Count == 5) &&
+                  vm.People.AssigneeChoices.Select(c => c.Text).SequenceEqual(new[] { "Nobody yet", "Me (Raul Saar)", "Joonas Tamm", "Mari Mets", "Someone else…" }), "people: colleagues can be picked by their real names");
 
             // ================================================================ add an issue
+            host.WaitForClick = true;
             vm.AddIssueCommand.Execute(null);
-            Check(vm.IsCapturing && vm.Feedback != null, "add: asks for the spot in the view");
-            Check(WaitFor(() => vm.Editor != null && vm.Editor.IsNew), "add: new issue form opens after the capture");
-            Check(!vm.Editor.SaveCommand.CanExecute(null), "add: cannot save without a title");
-            Check(vm.Editor.IsEditing && Shown(pane, "TitleBox"), "add: a new issue starts with its fields");
+            Check(vm.IsCapturing && vm.Notice == null, "add: waits for Revit");
+            Check(WaitFor(() => vm.Notice != null) && vm.Notice.StartsWith("Click the spot in the view") && Shown(pane, "NoticeBar"), "add: asks for the spot in the view, at the top of the panel");
+            Capture(pane, "29_click_the_spot_dark.png");
+            host.Continue();
+            Check(WaitFor(() => vm.Editor != null && vm.Editor.IsNew) && vm.Notice == null, "add: new note form opens after the click");
+            host.WaitForClick = false;
+            Check(!Shown(pane, "TipsCard"), "tips: out of the way while a note is open");
+            Check(vm.Editor.SpotText == "On Security Devices, in EN_2_korrus_VVS" && Shown(pane, "SpotText"), "add: the form says where the note goes (" + vm.Editor.SpotText + ")");
+            Check(markers.Last.Count == 1 && markers.Last[0].IsSelected && markers.Last[0].Title == "New note", "add: the new note's marker is in the view before it is saved");
+            host.NextCapture = () => new CaptureResult
+            {
+                Location = new IssueLocation { Point = new[] { 5.0, 5, 0 } }, View = defaultCapture().View
+            };
+            vm.Editor.Title = "Typed first";
+            vm.Editor.PickSpotCommand.Execute(null);
+            Check(WaitFor(() => vm.Editor.SpotText == "Where you clicked, in EN_2_korrus_VVS") && vm.Editor.Title == "Typed first" && markers.Last[0].PointMetres[0] == 5.0, "add: a wrong spot can be clicked again, the text stays");
+            host.NextCapture = () => new CaptureResult(); // Esc
+            vm.Editor.PickSpotCommand.Execute(null);
+            Check(WaitFor(() => !vm.IsCapturing) && markers.Last[0].PointMetres[0] == 5.0, "add: Esc leaves the spot as it was");
+            host.NextCapture = defaultCapture;
+            vm.Editor.PickSpotCommand.Execute(null);
+            Check(WaitFor(() => vm.Editor.SpotText.StartsWith("On Security Devices")), "add: and the first spot again");
+            vm.Editor.Title = null;
+            Check(!vm.Editor.SaveCommand.CanExecute(null), "add: cannot save with nothing written");
+            Check(vm.Editor.IsEditing && Shown(pane, "TitleBox"), "add: a new note starts with its fields");
             Capture(pane, "04_new_issue_dark.png");
             vm.Editor.Title = "Camera too close to door";
             vm.Editor.Body = "Move VVS-03 at least 500 mm from the frame";
             vm.Editor.IsHigh = true;
-            vm.Editor.AssignTo("joonas");
+            Check(vm.Editor.AssigneeChoice == "" && !Shown(pane, "AssigneeBox"), "add: nobody has it yet");
+            ((ComboBox)pane.FindName("AssigneeCombo")).SelectedValue = "?";
+            Pump();
+            Check(vm.Editor.IsTypingAssignee && Shown(pane, "AssigneeBox"), "add: someone else can be typed");
+            vm.Editor.Assignee = "Joonas Tamm";
+            Pump();
+            Check(Shown(pane, "AssigneeBox"), "add: the box stays while typing");
             vm.Editor.SaveCommand.Execute(null);
             Check(WaitFor(() => vm.Editor != null && !vm.Editor.IsNew), "add: saved");
             var first = vm.Editor.Id;
-            Check(vm.Editor.IsReading && !Shown(pane, "TitleBox"), "add: once added, the issue shows for reading");
+            Check(vm.Editor.IsReading && !Shown(pane, "TitleBox"), "add: once added, the note shows for reading");
             var stored = colleague.Load(first);
             Check(stored != null && stored.Title == "Camera too close to door" && stored.Priority == IssuePriority.High && stored.Assignee == "joonas" && stored.Author == Me,
-                "add: file written with title, priority, assignee and author");
+                "add: file written with title, priority, assignee and author; a typed real name reaches that colleague");
+            Check(vm.Editor.AssigneeText == "Joonas Tamm" && vm.Editor.CreatedText.StartsWith("Added by you") && vm.StatusText.StartsWith("Note added"), "add: and shown with real names");
             Check(stored?.View?.Name == "EN_2_korrus_VVS" && stored.Location?.ElementUniqueId == "elem-camera" && stored.View.ZoomCorners != null,
                 "add: captured view, zoom and element stored");
             Check(vm.Selected?.Id == first, "add: new issue is selected in the list");
@@ -136,10 +182,69 @@ namespace Stickies.UiHarness
             host.NextCapture = () => new CaptureResult(); // Esc
             vm.Selected = null;
             vm.AddIssueCommand.Execute(null);
-            Check(WaitFor(() => !vm.IsCapturing) && vm.Editor == null && vm.Feedback == null, "add: Esc cancels quietly");
-            host.NextCapture = () => new CaptureResult { Error = "Open a plan, section, elevation, drafting or 3D view to add an issue there." };
+            Check(WaitFor(() => !vm.IsCapturing) && vm.Editor == null && vm.Notice == null, "add: Esc cancels quietly");
+            host.NextCapture = () => new CaptureResult { Error = "Notes cannot be placed in this view. Open a plan, section, elevation, drafting or 3D view first." };
             vm.AddIssueCommand.Execute(null);
-            Check(WaitFor(() => !vm.IsCapturing) && vm.Editor == null && vm.Feedback != null && vm.Feedback.StartsWith("Open a plan"), "add: unsupported view explains why");
+            Check(WaitFor(() => !vm.IsCapturing) && vm.Editor == null && vm.Notice != null && vm.Notice.StartsWith("Notes cannot be placed"), "add: unsupported view explains why");
+            Pump();
+            Capture(pane, "30_not_in_this_view_dark.png");
+            Click(pane, "Hide this message");
+            Check(vm.Notice == null, "add: and the message can be put away");
+            Check(Shown(pane, "TipsCard"), "tips: back when no note is open");
+            Click(pane, "Got it");
+            Check(!Shown(pane, "TipsCard") && new ThemeManager(pane).Preferences.TipsRead, "tips: put away for good");
+
+            // ================================================================ from the ribbon; Revit busy with another tool
+            host.NextCapture = defaultCapture;
+            host.HasSelection = true;
+            RevitBusy.After = TimeSpan.FromMilliseconds(100);
+            host.IsBusy = true;
+            vm.AddFromRibbon();
+            Check(WaitFor(() => vm.Notice != null && vm.Notice.Contains("busy with another tool")), "busy: the user is told what Revit is waiting for");
+            host.IsBusy = false;
+            host.Continue();
+            Check(vm.Editor != null && vm.Editor.IsNew && vm.Notice == null && vm.Editor.SpotText.StartsWith("On the element that was selected in Revit (Security Devices)"), "ribbon: Add note uses the selected element, and says so");
+            vm.AddFromRibbon();
+            Check(vm.Editor.IsNew && vm.StatusText.Contains("not finished"), "ribbon: Add note does not lose a note being written");
+            Capture(pane, "31_new_from_selection_dark.png");
+            vm.Editor.RevertCommand.Execute(null);
+            host.HasSelection = false;
+            host.IsBusy = true;
+            vm.OpenView(vm.Rows[0]);
+            Check(WaitFor(() => vm.Notice != null && vm.Notice.Contains("the note's view opens")), "busy: said for going to a view too");
+            host.IsBusy = false;
+            host.Continue();
+            Check(vm.Notice == null, "busy: the message goes when Revit answers");
+            RevitBusy.After = TimeSpan.FromSeconds(30);
+            vm.CloseEditorCommand.Execute(null);
+
+            // The first line of the details is the title when only they were written.
+            vm.AddIssueCommand.Execute(null);
+            WaitFor(() => vm.Editor != null && vm.Editor.IsNew);
+            vm.Editor.Body = "Pipe crosses the tray\nBetween axes 5 and 6";
+            var mistake = vm.Editor;
+            mistake.SaveCommand.Execute(null);
+            Check(WaitFor(() => !mistake.IsNew && !mistake.IsBusy) && mistake.TitleText == "Pipe crosses the tray" && mistake.BodyText == "Between axes 5 and 6", "add: only the details written: their first line becomes the title");
+
+            // ================================================================ a note added by mistake
+            Check(!mistake.IsEditing && Find(pane, "Delete note") == null, "delete: not in the way while reading");
+            mistake.EditCommand.Execute(null);
+            Pump();
+            Check(mistake.CanDelete && Find(pane, "Delete note") != null, "delete: offered while editing one's own note");
+            Capture(pane, "32_edit_own_dark.png");
+            mistake.DeleteCommand.Execute(null);
+            Check(WaitFor(() => vm.Editor == null) && colleague.Load(mistake.Id) == null && vm.Rows.All(r => r.Id != mistake.Id) && vm.CanUndo && vm.StatusText == "Note deleted.", "delete: the note is gone, with Undo");
+            vm.UndoCommand.Execute(null);
+            Check(WaitFor(() => vm.Editor?.Id == mistake.Id) && colleague.Load(mistake.Id)?.Title == "Pipe crosses the tray", "delete: Undo brings it back");
+            var commented = colleague.Load(mistake.Id);
+            commented.Comments.Add(new IssueComment { Author = "mari", At = DateTimeOffset.Now, Text = "I saw this too" });
+            commented.Modified = commented.Modified.AddSeconds(5);
+            colleague.Save(commented);
+            Check(WaitFor(() => vm.Editor.Comments.Count == 1) && !vm.Editor.CanDelete, "delete: not once a colleague has answered");
+            vm.CloseEditorCommand.Execute(null);
+            File.Delete(Directory.EnumerateFiles(root, mistake.Id + ".json", SearchOption.AllDirectories).Single());
+            Check(WaitFor(() => session.IssueCount == 1), "the list follows the folder");
+            host.NextCapture = () => new CaptureResult { Error = "x" };
 
             // ================================================================ colleagues' issues
             var now = DateTimeOffset.Now;
@@ -155,7 +260,19 @@ namespace Stickies.UiHarness
             colleague.Save(gone);
             host.Targets[gone.Id] = TargetState.ViewMissing;
             host.Targets[resolvedByOther.Id] = TargetState.ElementMissing;
-            Check(WaitFor(() => session.IssueCount == 5 && vm.Rows.Count == 5), "colleagues' issues appear live (" + vm.Rows.Count + ")");
+            Check(WaitFor(() => session.IssueCount == 5 && vm.Rows.Count == 3), "colleagues' notes appear live, the active ones first (" + vm.Rows.Count + ")");
+            Check(vm.ForYouCount == 1 && vm.ActiveCount == 3 && vm.DoneCount == 2 && vm.AllCount == 5 && session.ForYouCount == 1, "for you: one note is assigned to me (" + vm.ForYouCount + ")");
+            vm.Scope = "you";
+            Pump();
+            Check(vm.Rows.Count == 1 && vm.Rows[0].Id == gone.Id && vm.Rows[0].IsForMe, "for you: shows what waits for me");
+            Capture(pane, "33_for_you_dark.png");
+            vm.SearchText = "camera";
+            Check(vm.ShowNoMatches && vm.EmptyBySearch && vm.EmptyTitle == "Nothing found here" && vm.EmptyActionText == "Look in all notes", "for you: a search with nothing here points to the other notes");
+            Pump();
+            Click(pane, "Look in all notes");
+            Check(vm.Scope == "all" && vm.Rows.Count == 1 && vm.Rows[0].Id == first, "for you: and goes there");
+            vm.SearchText = null;
+            Check(vm.Rows.Count == 5, "All shows every note");
             Check(WaitFor(() => vm.Rows.Any(r => r.Id == gone.Id && r.TargetText == "View not found")), "missing view shown on the row");
             Check(vm.Rows.Any(r => r.Id == resolvedByOther.Id && r.TargetText == "Element not found"), "missing element shown on the row");
             vm.Selected = vm.Rows[0]; // any new choice clears the last feedback line
@@ -167,6 +284,7 @@ namespace Stickies.UiHarness
             Check(WaitFor(() => markers.Last.Count == 5), "markers: every listed issue with a location is drawn (" + markers.Last.Count + ")");
             Check(!markers.Last.Any(m => m.IsSelected), "markers: none highlighted while no issue is open");
             vm.Scope = "active";
+            Check(vm.Rows.Any(r => r.Id == first && r.Who == "for Joonas Tamm"), "rows: whose the note is, by real name");
             Check(markers.Last.Count == 3 && markers.Last.All(m => m.Status == IssueStatus.Open || m.Status == IssueStatus.InProgress), "markers follow the filter");
             vm.Scope = "all";
             markers.Click(gone.Id);
@@ -186,7 +304,7 @@ namespace Stickies.UiHarness
             vm.AddIssueCommand.Execute(null);
             Check(WaitFor(() => vm.Editor != null && vm.Editor.IsNew) && vm.Editor.Original.Number == 42, "new issues continue from the highest number");
             vm.Editor.RevertCommand.Execute(null);
-            Check(vm.Editor == null, "discarding the new issue closes the form");
+            Check(vm.Editor == null, "discarding the new note closes the form");
             SaveImage(FakeMarkerSink.Preview(true), "13_markers_preview_dark.png");
             SaveImage(FakeMarkerSink.Preview(false), "14_markers_preview_light.png");
             SaveImage(FakeMarkerSink.Preview(true, 4), "15_markers_preview_zoom4.png");
@@ -195,8 +313,8 @@ namespace Stickies.UiHarness
             // ================================================================ filter, search, sort
             vm.Scope = "active";
             Check(vm.Rows.Count == 3 && vm.Rows.All(r => r.Status == IssueStatus.Open || r.Status == IssueStatus.InProgress), "Active shows open and in-progress");
-            vm.Scope = "resolved";
-            Check(vm.Rows.Count == 1 && vm.Rows[0].Id == resolvedByOther.Id, "Resolved scope");
+            vm.Scope = "done";
+            Check(vm.Rows.Count == 2 && vm.Rows.All(r => r.Status == IssueStatus.Resolved || r.Status == IssueStatus.Closed), "Done shows resolved and closed");
             vm.Scope = "all";
             vm.SearchText = "cable";
             Check(vm.Rows.Count == 1, "search by title");
@@ -205,22 +323,22 @@ namespace Stickies.UiHarness
             vm.SearchText = null;
             vm.PriorityHigh = true;
             Check(vm.Rows.Count == 2 && vm.HasActiveFilters && vm.FilterSummary == "High priority", "priority filter, also said in words");
-            Check(vm.ActiveCount == 1 && vm.ResolvedCount == 0 && vm.ClosedCount == 1 && vm.AllCount == 2, "the scope buttons count what they would show with the filter");
+            Check(vm.ForYouCount == 0 && vm.ActiveCount == 1 && vm.DoneCount == 1 && vm.AllCount == 2, "the scope buttons count what they would show with the filter");
             vm.Author = "mari";
-            Check(vm.FilterSummary == "High priority · by mari", "several filters in words");
+            Check(vm.FilterSummary == "High priority · added by Mari Mets", "several filters in words");
             Check(vm.Rows.Count == 1 && vm.Rows[0].Id == closed.Id, "author filter combines with priority");
             vm.AssigneeFilter = "nobody";
-            Check(vm.ShowNoMatches, "no matches state");
+            Check(vm.ShowNoMatches && vm.EmptyTitle == "Nothing found" && vm.EmptyActionText == "Clear search and filters", "no matches state");
             Capture(pane, "06_no_matches_dark.png");
             vm.ClearFiltersCommand.Execute(null);
             Check(vm.Rows.Count == 5 && !vm.HasActiveFilters && vm.FilterSummary == null, "clear filters");
-            Check(vm.ActiveCount == 3 && vm.ResolvedCount == 1 && vm.ClosedCount == 1 && vm.AllCount == 5, "the scope buttons count all issues again");
+            Check(vm.ActiveCount == 3 && vm.DoneCount == 2 && vm.AllCount == 5, "the scope buttons count all notes again");
             vm.SortColumn = "title";
             vm.SortDescending = false;
             Check(vm.Rows.First().Title == "Camera too close to door" && vm.Rows.Last().Title == "Wrong cable tray height", "sort by title ascending");
             vm.Scope = "active";
             var saved = settingsStore.Load(settingsKey);
-            Check(saved.Sort.Column == "title" && !saved.Sort.Descending && saved.Filter.Statuses.Count == 2, "filter and sort saved in local settings");
+            Check(saved.Sort.Column == "title" && !saved.Sort.Descending && saved.Scope == "active", "filter and sort saved in local settings");
             Check(!Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any(f => File.ReadAllText(f).Contains("\"sort\"")), "nothing personal in the shared folder");
             session.SetModel(null);
             Check(markers.Last.Count == 0, "markers cleared when the model closes");
@@ -245,18 +363,18 @@ namespace Stickies.UiHarness
             // ================================================================ edit, status, comments
             vm.Selected = vm.Rows.First(r => r.Id == first);
             var editor = vm.Editor;
-            Check(editor != null && !editor.IsNew && editor.Title == "Camera too close to door", "selecting a row opens the issue");
+            Check(editor != null && !editor.IsNew && editor.Title == "Camera too close to door", "selecting a row opens the note");
             Pump();
-            Check(editor.IsReading && Find(pane, "Resolve") != null && Find(pane, "Save") == null, "an issue opens for reading, with its next step in sight");
+            Check(editor.IsReading && Find(pane, "Start") != null && Find(pane, "Save") == null, "a note opens for reading, with its next step in sight");
             editor.EditCommand.Execute(null);
             Pump();
-            Check(editor.IsEditing && Shown(pane, "TitleBox") && Find(pane, "Save") != null && Find(pane, "Resolve") == null && !editor.SaveCommand.CanExecute(null), "the pencil shows the fields, with Save and Cancel instead");
+            Check(editor.IsEditing && Shown(pane, "TitleBox") && Find(pane, "Save") != null && Find(pane, "Start") == null && !editor.SaveCommand.CanExecute(null), "the pencil shows the fields, with Save and Cancel instead");
             vm.CloseOrKeep();
             Check(vm.Editor == editor && editor.IsReading, "Esc leaves the fields when nothing was changed");
             editor.EditCommand.Execute(null);
             editor.Title = "Not this";
             editor.RevertCommand.Execute(null);
-            Check(editor.IsReading && editor.TitleText == "Camera too close to door", "Cancel leaves the issue as it was");
+            Check(editor.IsReading && editor.TitleText == "Camera too close to door", "Cancel leaves the note as it was");
             editor.EditCommand.Execute(null);
             Capture(pane, "22_edit_dark.png");
             editor.Title = "Camera too close to the door";
@@ -264,21 +382,35 @@ namespace Stickies.UiHarness
             editor.SaveCommand.Execute(null);
             Check(WaitFor(() => !editor.IsDirty && colleague.Load(first).Title == "Camera too close to the door") && editor.IsReading && editor.TitleText == "Camera too close to the door", "edit saved, and shown for reading");
 
-            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Resolve", "Start" }) && editor.StatusActions.Single(a => a.IsPrimary).Text == "Resolve", "open issue offers Resolve first, and Start");
+            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Close note", "Start" }) && editor.StatusActions.Single(a => a.IsPrimary).Text == "Close note" && editor.NextStep.StartsWith("Waiting for Joonas Tamm"),
+                "one's own note: nobody has to check it, so it can be closed at once (" + editor.NextStep + ")");
             editor.SetStatusCommand.Execute(IssueStatus.InProgress);
-            Check(WaitFor(() => colleague.Load(first).Status == IssueStatus.InProgress), "Start → in progress");
-            editor.NewComment = "Moved it 600 mm to the left.";
+            Check(WaitFor(() => colleague.Load(first).Status == IssueStatus.InProgress && !editor.IsBusy) && colleague.Load(first).Assignee == "joonas" && editor.NextStep.StartsWith("Joonas Tamm is working on it"), "Start → in progress, still that colleague's");
+            editor.NewComment = "It has to stay out of the door's way.";
             editor.AddCommentCommand.Execute(null);
             Check(WaitFor(() => colleague.Load(first).Comments.Count == 1 && editor.NewComment == null), "comment saved and box cleared");
-            editor.SetStatusCommand.Execute(IssueStatus.Resolved);
-            Check(WaitFor(() => colleague.Load(first).Status == IssueStatus.Resolved && colleague.Load(first).ResolvedBy == Me), "Resolve records who resolved it");
-            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Close", "Reopen" }) && editor.StatusActions[0].IsPrimary, "author may close a resolved issue");
+            var fixedByJoonas = colleague.Load(first);
+            IssueWorkflow.AddComment(fixedByJoonas, "joonas", "Moved it 600 mm to the left.", DateTimeOffset.Now.AddSeconds(1));
+            IssueWorkflow.SetStatus(fixedByJoonas, IssueStatus.Resolved, "joonas", DateTimeOffset.Now.AddSeconds(2));
+            colleague.Save(fixedByJoonas);
+            Check(WaitFor(() => editor.Status == IssueStatus.Resolved) && editor.NextStep.StartsWith("Joonas Tamm fixed this. Check it"), "a colleague's fix shows in the open note, with what to do now");
+            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Close note", "Reopen" }) && editor.StatusActions[0].IsPrimary, "author may close a resolved note");
+            Check(vm.ForYouCount == 2 && session.ForYouCount == 2 && vm.Rows.Single(r => r.Id == first).IsForMe && vm.Rows.Single(r => r.Id == first).Who == "for you to check", "for you: a fix to check counts too (" + vm.ForYouCount + ")");
+            vm.Selected = null;
+            vm.Selected = vm.Rows.First(r => r.Id == first); // no "just saved" line in the picture
             Capture(pane, "08_issue_dark.png");
 
             vm.Selected = vm.Rows.First(r => r.Id == resolvedByOther.Id);
-            Check(vm.Editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Reopen" }) && vm.Editor.CloseHint != null && !vm.Editor.StatusActions[0].IsPrimary,
-                "only the author closes: others see a hint instead");
-            Check(vm.Editor.TargetText != null, "issue shows the missing element");
+            Check(vm.Editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Reopen" }) && vm.Editor.NextStep == "Joonas Tamm checks the fix and then closes this note." && !vm.Editor.StatusActions[0].IsPrimary,
+                "only the author closes: others are told so instead");
+            Check(vm.Editor.TargetText != null, "note shows the missing element");
+
+            vm.Selected = vm.Rows.First(r => r.Id == gone.Id);
+            Check(vm.Editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Resolve", "Start" }) && vm.Editor.NextStep == "Fixed it? Press Resolve, and Mari Mets will check it." && !vm.Editor.CanDelete, "a colleague's note for me: Resolve first");
+            vm.Editor.SetStatusCommand.Execute(IssueStatus.Resolved);
+            Check(WaitFor(() => colleague.Load(gone.Id).Status == IssueStatus.Resolved && colleague.Load(gone.Id).ResolvedBy == Me) && vm.Feedback == "Resolved. Mari Mets will be asked to check it." && vm.ForYouCount == 1, "Resolve records who did it, says who is next, and it is off my list");
+            vm.Editor.SetStatusCommand.Execute(IssueStatus.Open);
+            Check(WaitFor(() => colleague.Load(gone.Id).Status == IssueStatus.Open && !vm.Editor.IsBusy) && vm.ForYouCount == 2, "Reopen brings it back to me");
 
             // ================================================================ colleague edits while I edit
             vm.Selected = vm.Rows.First(r => r.Id == first);
@@ -288,20 +420,35 @@ namespace Stickies.UiHarness
             theirs.Title = "Camera moved, please check";
             theirs.Modified = DateTimeOffset.Now.AddSeconds(5);
             colleague.Save(theirs);
-            Check(WaitFor(() => editor.HasConflict), "colleague's change while editing is announced");
+            Check(WaitFor(() => editor.Title == "Camera moved, please check") && editor.Body == "My unsaved text" && !editor.HasConflict && editor.Banner != null, "both change different fields: theirs appears, mine stays");
             editor.SaveCommand.Execute(null);
-            Check(WaitFor(() => editor.BannerIsError && editor.HasConflict && !editor.IsBusy), "saving over a newer edit is refused");
-            Check(colleague.Load(first).Title == "Camera moved, please check", "colleague's edit kept");
+            Check(WaitFor(() => !editor.IsDirty && !editor.IsBusy) && colleague.Load(first).Title == "Camera moved, please check" && colleague.Load(first).Body == "My unsaved text", "and both are saved");
+            editor.EditCommand.Execute(null);
+            editor.Title = "Camera: my title";
+            theirs = colleague.Load(first);
+            theirs.Title = "Camera: their title";
+            theirs.Modified = DateTimeOffset.Now.AddSeconds(10);
+            colleague.Save(theirs);
+            Check(WaitFor(() => editor.HasConflict) && editor.Banner.Contains("Camera: their title") && editor.Title == "Camera: my title", "both change the title: it is said, and mine stays in the form");
             Capture(pane, "09_conflict_dark.png");
-            editor.ReloadCommand.Execute(null);
-            Check(WaitFor(() => editor.Title == "Camera moved, please check" && !editor.HasConflict && !editor.IsDirty), "reload shows their version");
+            editor.UseTheirsCommand.Execute(null);
+            Check(editor.Title == "Camera: their title" && !editor.HasConflict && !editor.IsDirty && editor.Banner == null, "Use theirs shows their version");
+            editor.EditCommand.Execute(null);
+            editor.Title = "Camera: my title";
+            theirs = colleague.Load(first);
+            theirs.Title = "Camera: their second title";
+            theirs.Modified = DateTimeOffset.Now.AddSeconds(15);
+            colleague.Save(theirs);
+            Check(WaitFor(() => editor.HasConflict), "a second clash is announced");
+            editor.SaveCommand.Execute(null);
+            Check(WaitFor(() => !editor.IsDirty && !editor.IsBusy) && colleague.Load(first).Title == "Camera: my title" && !editor.HasConflict, "saving after that keeps mine");
 
             // Not editing: follows colleagues' changes silently.
             theirs = colleague.Load(first);
             theirs.Priority = IssuePriority.Low;
-            theirs.Modified = DateTimeOffset.Now.AddSeconds(10);
+            theirs.Modified = DateTimeOffset.Now.AddSeconds(20);
             colleague.Save(theirs);
-            Check(WaitFor(() => editor.IsLow), "open issue follows a colleague's change when not editing");
+            Check(WaitFor(() => editor.IsLow), "open note follows a colleague's change when not editing");
 
             // ================================================================ archive (Phase 5)
             var oldDone = Issue("Wrong socket height in room 101", "mari", IssueStatus.Resolved, IssuePriority.Normal, null, DateTimeOffset.Now.AddDays(-20));
@@ -313,8 +460,8 @@ namespace Stickies.UiHarness
             var compaction = new Compactor(colleague, "joonas").Run();
             Check(compaction.Ran && compaction.Archived >= 1 && colleague.Load(oldDone.Id) == null, "archiving moves the old done issue out of active/ (" + compaction.Archived + ")");
             Check(WaitFor(() => session.Issues.Any(i => i.Id == oldDone.Id && i.IsArchived)), "archived issue still listed, marked archived");
-            vm.Scope = "resolved";
-            Check(vm.Rows.Any(r => r.Id == oldDone.Id && r.ToolTip.Contains("Archived")), "archived issue under Resolved, tooltip says archived");
+            vm.Scope = "done";
+            Check(vm.Rows.Any(r => r.Id == oldDone.Id && r.ToolTip.Contains("rchive")), "archived note under Done, tooltip says archived");
             vm.Selected = vm.Rows.First(r => r.Id == oldDone.Id);
             Check(vm.Editor?.ArchivedText != null, "archived issue explains it is archived");
             vm.Editor.SetStatusCommand.Execute(IssueStatus.Open);
@@ -322,11 +469,11 @@ namespace Stickies.UiHarness
             Check(WaitFor(() => session.Issues.Count(i => i.Id == oldDone.Id) == 1 && !session.Issues.First(i => i.Id == oldDone.Id).IsArchived), "listed once, active again");
             vm.Scope = "all";
             File.WriteAllText(Path.Combine(root, "active", oldDone.Id + " (Joonas's conflicted copy 2026-10-14).json"), "{}");
-            Check(WaitFor(() => session.SkippedSummary != null && session.SkippedSummary.Contains("skipped")), "sync conflict copies are reported in words");
+            Check(WaitFor(() => session.SkippedSummary != null && session.SkippedSummary.StartsWith("Two people changed one note at once")), "sync conflict copies are reported in words");
             vm.Selected = vm.Rows.First(r => r.Id == first);
             Pump();
             pane.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(pane), 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
-            Check(vm.Editor == null, "Esc closes the open issue");
+            Check(vm.Editor == null, "Esc closes the open note");
             Capture(pane, "18_conflict_notice_dark.png");
 
             // ================================================================ unfinished text is kept
@@ -369,13 +516,13 @@ namespace Stickies.UiHarness
             theirs = colleague.Load(first);
             vm.Selected = vm.Rows.First(r => r.Id == closed.Id);
             theirs.Title = "Camera moved again";
-            theirs.Modified = DateTimeOffset.Now.AddSeconds(20);
+            theirs.Modified = DateTimeOffset.Now.AddSeconds(30);
             colleague.Save(theirs);
             Check(WaitFor(() => vm.Rows.Any(r => r.Title == "Camera moved again")), "drafts: colleague changes the issue meanwhile");
             vm.Selected = vm.Rows.First(r => r.Id == first);
-            Check(vm.Editor.HasConflict && vm.Editor.Body == "Half a sentence about", "drafts: the conflict is announced and the text is still there");
-            vm.Editor.ReloadCommand.Execute(null);
-            Check(WaitFor(() => vm.Editor.Title == "Camera moved again" && !vm.Editor.IsDirty) && vm.Editor.NewComment == "And half a comm", "drafts: reload keeps the unposted comment");
+            Check(vm.Editor.Title == "Camera moved again" && vm.Editor.Body == "Half a sentence about" && vm.Editor.Banner != null && !vm.Editor.HasConflict, "drafts: their change is taken in and the text is still there");
+            vm.Editor.RevertCommand.Execute(null);
+            Check(vm.Editor.Title == "Camera moved again" && !vm.Editor.IsDirty && vm.Editor.NewComment == "And half a comm", "drafts: Cancel keeps the unposted comment");
             vm.Editor.NewComment = null;
             vm.CloseEditorCommand.Execute(null);
             Check(vm.Editor == null && !vm.Rows.Any(r => r.HasDraft) && vm.Feedback == null, "drafts: nothing typed, nothing kept");
@@ -402,7 +549,7 @@ namespace Stickies.UiHarness
             StartIssue();
             vm.Editor.Title = "Not wanted";
             vm.Editor.RevertCommand.Execute(null);
-            Check(vm.Editor == null && !vm.HasNewDraft && vm.CanUndo && vm.StatusText.Contains("discarded"), "drafts: Discard discards at once and offers Undo");
+            Check(vm.Editor == null && !vm.HasNewDraft && vm.CanUndo && vm.StatusText.Contains("thrown away"), "drafts: Discard discards at once and offers Undo");
             Capture(pane, "23_undo_dark.png");
             vm.UndoCommand.Execute(null);
             Check(vm.Editor?.Title == "Not wanted" && vm.Editor.IsNew && !vm.CanUndo, "drafts: Undo brings the text back");
@@ -491,7 +638,10 @@ namespace Stickies.UiHarness
             overlay.Toggle();
             Check(!settingsStore.Load(settingsKey).OverlayVisible, "marker visibility saved locally for the project");
             overlay.Toggle();
-            ((ToggleButton)pane.FindName("CardsButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Choose(pane, "ShowNothingItem");
+            Check(!overlay.IsVisible && ShowText(pane) == "Hidden", "the header says that the markers are hidden");
+            Choose(pane, "ShowCardsItem");
+            Check(overlay.IsVisible && ShowText(pane) == "Cards", "and that cards show");
             Check(overlay.ShowCards && settingsStore.Load(settingsKey).ShowCards, "cards switched on from the pane and saved locally");
             session.SetModel(null);
             overlay.ShowCards = false;
@@ -500,15 +650,15 @@ namespace Stickies.UiHarness
             WaitFor(() => session.IssueCount == shown);
             SaveImage(FakeMarkerSink.PreviewWithCards(), "17_cards_preview.png");
 
-            var reloadedSession = new MarkupSession(dispatcher, overlay, settingsStore);
-            var reloaded = new MarkupPane(overlay, reloadedSession, host, new FakeMarkerSink(), Me);
+            var reloadedSession = new MarkupSession(dispatcher, overlay, settingsStore, Me, () => MyName);
+            var reloaded = new MarkupPane(overlay, reloadedSession, host, new FakeMarkerSink());
             session.Dispose();
             shellHost.Content = reloaded;
             reloadedSession.SetModel(model);
             Check(WaitFor(() => reloaded.ViewModel.Rows.Count == reloadedSession.IssueCount && reloadedSession.IssueCount == shown), "hot reload: new pane loads the issues (" + reloaded.ViewModel.Rows.Count + ")");
             overlay.Toggle();
             Pump();
-            Check(Markers(reloaded).IsChecked == false && Markers(pane).IsChecked == true, "hot reload: only the new pane listens");
+            Check(ShowText(reloaded) == "Hidden" && ShowText(pane) == "Cards", "hot reload: only the new pane listens");
             overlay.Toggle();
 
             reloaded.ViewModel.Selected = reloaded.ViewModel.Rows.First(r => r.Id == first);
@@ -518,7 +668,27 @@ namespace Stickies.UiHarness
             Layouts(window, reloaded, first, "light");
             reloaded.Theme.ToggleTheme();
             Layouts(window, reloaded, first, "dark");
-            CaptureMenu(reloaded, "24_menu_dark.png");
+            CaptureMenu(reloaded, "MenuButton", "24_menu_dark.png");
+            CaptureMenu(reloaded, "ShowButton", "34_show_menu_dark.png");
+            reloaded.ViewModel.OpenTips();
+            Pump();
+            Check(!reloaded.ViewModel.HasEditor && Shown(reloaded, "TipsCard"), "tips: back from the menu");
+            Capture(reloaded, "35_tips_dark.png");
+            window.Width = 320;
+            window.Height = 440;
+            Pump();
+            Check(Shown(reloaded, "IssueList") && Find(reloaded, "Got it") != null, "tips: the list stays in sight in a short pane");
+            Capture(reloaded, "37_tips_short_dark.png");
+            window.Width = 1300;
+            window.Height = 260;
+            Pump();
+            Check(!Shown(reloaded, "TipsCard") && Find(reloaded, "Got it") != null, "tips: beside the list in a wide pane");
+            Capture(reloaded, "36_tips_bottom_dark.png");
+            reloaded.ViewModel.DismissTipsCommand.Execute(null);
+            window.Width = 380;
+            window.Height = 820;
+            Pump();
+            reloaded.ViewModel.Selected = reloaded.ViewModel.Rows.First(r => r.Id == first);
             reloaded.Theme.ToggleTheme();
             reloaded.ViewModel.Selected = null;
             Pump();
@@ -570,7 +740,7 @@ namespace Stickies.UiHarness
                 Capture(pane, "layout_" + name + "_list_" + appearance + ".png");
                 pane.ViewModel.Selected = pane.ViewModel.Rows.First(r => r.Id == issueId);
                 Pump();
-                Check(Shown(pane, "EditorPart") && Shown(pane, "IssueList") == (expected != PaneArrangement.OneAtATime) && Find(pane, "Close") != null,
+                Check(Shown(pane, "EditorPart") && Shown(pane, "IssueList") == (expected != PaneArrangement.OneAtATime) && Find(pane, "Close note") != null,
                     "layout " + width + "x" + height + ": the issue and its next step are in sight");
                 Capture(pane, "layout_" + name + "_issue_" + appearance + ".png");
             }
@@ -618,14 +788,15 @@ namespace Stickies.UiHarness
             var overlay = new OverlayState();
             for (var round = 1; round <= 3; round++)
             {
-                var session = new MarkupSession(dispatcher, overlay, new LocalSettingsStore(Path.Combine(work, "AppData", "measure")));
+                var session = new MarkupSession(dispatcher, overlay, new LocalSettingsStore(Path.Combine(work, "AppData", "measure")), Me, () => MyName);
                 var watch = Stopwatch.StartNew();
-                var pane = new MarkupPane(overlay, session, new FakeRevitHost(dispatcher), new FakeMarkerSink(), Me);
+                var pane = new MarkupPane(overlay, session, new FakeRevitHost(dispatcher), new FakeMarkerSink());
                 var built = watch.ElapsedMilliseconds;
                 host.Content = pane;
                 Pump();
                 var shown = watch.ElapsedMilliseconds;
                 session.SetModel(new ActiveModel { Title = "Large", ModelGuid = "large", ModelPath = Path.Combine(work, "Dropbox", "Large", "Large.rvt"), DocumentKey = "large" + round });
+                pane.ViewModel.Scope = "all";
                 WaitFor(() => pane.ViewModel.Rows.Count == 400);
                 var listed = watch.ElapsedMilliseconds;
                 pane.ViewModel.Selected = pane.ViewModel.Rows[0];
@@ -642,7 +813,7 @@ namespace Stickies.UiHarness
             }
         }
 
-        /// <summary>The ribbon as Revit shows it: the Stickies icon next to the Markers eye (on, off), dark and light theme.</summary>
+        /// <summary>The ribbon as Revit shows it: the Stickies icon, Add note and the Markers eye (on, off), dark and light theme.</summary>
         private static BitmapSource RibbonPreview()
         {
             const int cell = 48;
@@ -653,16 +824,18 @@ namespace Stickies.UiHarness
                 {
                     var dark = row == 0;
                     var y = row * cell;
-                    dc.DrawRectangle(new SolidColorBrush(dark ? Color.FromRgb(0x3B, 0x44, 0x53) : Color.FromRgb(0xF5, 0xF5, 0xF5)), null, new Rect(0, y, cell * 4, cell));
+                    dc.DrawRectangle(new SolidColorBrush(dark ? Color.FromRgb(0x3B, 0x44, 0x53) : Color.FromRgb(0xF5, 0xF5, 0xF5)), null, new Rect(0, y, cell * 6, cell));
                     var icon = new BitmapImage(new Uri(Path.Combine(StickiesRoot(), "Stickies", "Assets", (dark ? "Dark" : "Light") + " - Stickies.tiff")));
                     var colour = dark ? Color.FromRgb(0xF2, 0xF2, 0xF2) : Color.FromRgb(0x3A, 0x3A, 0x3C);
                     dc.DrawImage(icon, new Rect(8, y + 8, 32, 32));
                     dc.DrawImage(RibbonIcons.Eye(true, 32, colour), new Rect(cell + 8, y + 8, 32, 32));
                     dc.DrawImage(RibbonIcons.Eye(false, 32, colour), new Rect(2 * cell + 8, y + 8, 32, 32));
                     dc.DrawImage(RibbonIcons.Eye(true, 16, colour), new Rect(3 * cell + 16, y + 16, 16, 16));
+                    dc.DrawImage(RibbonIcons.AddNote(32, colour), new Rect(4 * cell + 8, y + 8, 32, 32));
+                    dc.DrawImage(RibbonIcons.AddNote(16, colour), new Rect(5 * cell + 16, y + 16, 16, 16));
                 }
             }
-            var bitmap = new RenderTargetBitmap(cell * 4, cell * 2, 96, 96, PixelFormats.Pbgra32);
+            var bitmap = new RenderTargetBitmap(cell * 6, cell * 2, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(visual);
             return bitmap;
         }
@@ -687,7 +860,14 @@ namespace Stickies.UiHarness
 
         // ------------------------------------------------------------------ helpers
 
-        private static ToggleButton Markers(MarkupPane pane) => (ToggleButton)pane.FindName("MarkersButton");
+        /// <summary>What the header says the views show.</summary>
+        private static string ShowText(MarkupPane pane) => ((TextBlock)pane.FindName("ShowText")).Text;
+
+        private static void Choose(MarkupPane pane, string item)
+        {
+            ((MenuItem)pane.FindName(item)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Pump();
+        }
 
         /// <summary>Clicks the visible button with this text.</summary>
         private static void Click(DependencyObject root, string text)
@@ -695,6 +875,7 @@ namespace Stickies.UiHarness
             var button = Find(root, text);
             if (button == null) { Check(false, "button '" + text + "' is visible"); return; }
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            if (button.Command != null && button.Command.CanExecute(button.CommandParameter)) button.Command.Execute(button.CommandParameter);
             Pump();
         }
 
@@ -760,13 +941,13 @@ namespace Stickies.UiHarness
 
         private static bool Shown(MarkupPane pane, string part) => pane.FindName(part) is FrameworkElement e && e.IsVisible && e.ActualHeight > 0 && e.ActualWidth > 0;
 
-        private static void CaptureMenu(MarkupPane pane, string name)
+        private static void CaptureMenu(MarkupPane pane, string buttonName, string name)
         {
-            var button = (Button)pane.FindName("MenuButton");
+            var button = (Button)pane.FindName(buttonName);
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Pump();
             var menu = button.ContextMenu;
-            Check(menu != null && menu.IsOpen && menu.ActualWidth > 0, "the menu opens");
+            Check(menu != null && menu.IsOpen && menu.ActualWidth > 0, "the menu of " + buttonName + " opens");
             Capture(menu, name);
             menu.IsOpen = false;
             Pump();
@@ -774,6 +955,7 @@ namespace Stickies.UiHarness
 
         private static void Capture(FrameworkElement element, string name)
         {
+            CommandManager.InvalidateRequerySuggested(); // as the user's next key or mouse move does
             Pump();
             // The issue fades in when it opens.
             if (element is MarkupPane pane && pane.FindName("EditorPart") is UIElement part && part.IsVisible) WaitFor(() => part.Opacity > 0.999);

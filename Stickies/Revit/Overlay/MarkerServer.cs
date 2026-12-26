@@ -87,7 +87,7 @@ namespace Stickies.Revit.Overlay
         public ExternalServiceId GetServiceId() => ExternalServices.BuiltInExternalServices.DirectContext3DService;
         public string GetName() => "Stickies markers";
         public string GetVendorId() => "RKTools";
-        public string GetDescription() => "Draws review issue markers on views (screen overlay, not printed or exported).";
+        public string GetDescription() => "Draws the markers of review notes on views (screen overlay, not printed or exported).";
 
         // ------------------------------------------------------------------ IDirectContext3DServer
 

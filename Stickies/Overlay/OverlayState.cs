@@ -39,6 +39,13 @@ namespace Stickies.Overlay
 
         public void Toggle() => IsVisible = !IsVisible;
 
-        public void ToggleCards() => ShowCards = !ShowCards;
+        /// <summary>Both at once, for listeners one change.</summary>
+        public void Show(bool markers, bool cards)
+        {
+            if (_isVisible == markers && _showCards == cards) return;
+            _isVisible = markers;
+            _showCards = cards;
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 }

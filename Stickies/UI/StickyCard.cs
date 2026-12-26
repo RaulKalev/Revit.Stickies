@@ -57,7 +57,7 @@ namespace Stickies.UI
                 Children =
                 {
                     new Ellipse { Width = 8, Height = 8, Fill = Frozen(Color.FromRgb(rgb[0], rgb[1], rgb[2])), Margin = new Thickness(0, 1, 6, 0), VerticalAlignment = VerticalAlignment.Center },
-                    Text(m.Number.HasValue ? "#" + m.Number.Value : "Issue", 11, InkFaint, FontWeights.SemiBold)
+                    Text(m.Number.HasValue ? "#" + m.Number.Value : "Note", 11, InkFaint, FontWeights.SemiBold)
                 }
             });
 

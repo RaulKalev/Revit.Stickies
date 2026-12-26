@@ -19,6 +19,9 @@ namespace Stickies.UI
 
         /// <summary>The list's share of the width while the issue is beside it.</summary>
         public double ListShareWide { get; set; } = 0.45;
+
+        /// <summary>The user has read "How Stickies works" and closed it.</summary>
+        public bool TipsRead { get; set; }
     }
 
     /// <summary>

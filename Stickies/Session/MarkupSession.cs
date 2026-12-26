@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Core.Store;
 using Stickies.Infrastructure;
@@ -38,6 +39,7 @@ namespace Stickies.Session
         private readonly Dispatcher _dispatcher;
         private readonly LocalSettingsStore _settingsStore;
         private readonly OverlayState _overlay;
+        private readonly Lazy<string> _myName;
         private MarkupWatcher _watcher;
         private System.Threading.Timer _compactTimer;
         private IssueStore _store;
@@ -51,9 +53,15 @@ namespace Stickies.Session
         private IReadOnlyList<Issue> _all = new Issue[0], _issues = new Issue[0];
         private IReadOnlyList<SkippedFile> _skipped = new SkippedFile[0];
         private string _error;
+        private bool _modelFolderFound;
 
-        public MarkupSession(Dispatcher dispatcher, OverlayState overlay, LocalSettingsStore settingsStore = null)
+        /// <param name="me">The Windows user name notes are written under (default: whoever is signed in).</param>
+        /// <param name="myName">Finds this user's real name; called off the UI thread, once.</param>
+        public MarkupSession(Dispatcher dispatcher, OverlayState overlay, LocalSettingsStore settingsStore = null,
+            string me = null, Func<string> myName = null)
         {
+            Me = me ?? Environment.UserName;
+            _myName = new Lazy<string>(myName ?? WindowsUser.RealName);
             _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
             _overlay = overlay ?? throw new ArgumentNullException(nameof(overlay));
             _settingsStore = settingsStore ?? new LocalSettingsStore();
@@ -68,6 +76,15 @@ namespace Stickies.Session
         public IssueStore Store => _store;
         public LocalSettings Settings => _settings;
 
+        /// <summary>This user, as written in notes and comments.</summary>
+        public string Me { get; }
+
+        /// <summary>The project's people and their real names.</summary>
+        public PeopleBook People { get; private set; } = PeopleBook.Empty;
+
+        /// <summary>How many of this model's notes wait for this user (also shown on the ribbon).</summary>
+        public int ForYouCount { get; private set; }
+
         /// <summary>The issues to show: this model's, and with <see cref="ShowOtherModels"/> also those of other models in the folder.</summary>
         public IReadOnlyList<Issue> Issues => _issues;
 
@@ -78,7 +95,16 @@ namespace Stickies.Session
         public string ModelTitle => _model?.Title;
         public string FolderPath => _store?.Folder.Root;
         public string ProposedFolder => MarkupFolder.NextToModel(_model?.ModelPath);
-        public bool CanCreateNextToModel => ProposedFolder != null;
+
+        /// <summary>The model is in a folder this computer can reach (a central model's folder may be on someone else's).</summary>
+        public bool CanCreateNextToModel => ProposedFolder != null && _modelFolderFound;
+
+        /// <summary>Why the notes cannot be kept next to the model, or null when they can.</summary>
+        public string WhyNotNextToModel =>
+            _model == null || CanCreateNextToModel ? null :
+            ProposedFolder == null ? "This model is not in a folder: it is not saved yet, or it is a cloud or server model. Choose the project's shared folder, the same one your colleagues use." :
+            "The model's folder cannot be reached from this computer:" + Environment.NewLine + Path.GetDirectoryName(ProposedFolder) + Environment.NewLine +
+            "Choose the project's shared folder, the same one your colleagues use.";
         public string ErrorMessage => _error;
 
         public bool IsNoModel => State == SessionState.NoModel;
@@ -89,18 +115,34 @@ namespace Stickies.Session
 
         public int IssueCount => _issues.Count;
         public bool HasIssues => _issues.Count > 0;
-        public string IssueSummary => _issues.Count == 1 ? "1 issue" : _issues.Count + " issues";
-        public string SkippedSummary => _skipped.Count == 0 ? null
-            : _skipped.Count == 1 ? "1 file was skipped (a sync conflict copy or unreadable)"
-            : _skipped.Count + " files were skipped (sync conflict copies or unreadable)";
-        public string SkippedDetails => string.Join(Environment.NewLine, _skipped.Select(s => Path.GetFileName(s.Path) + " – " + s.Reason));
+
+        /// <summary>
+        /// What is in the folder but not in the list, in words: second versions made by Dropbox and unreadable files. Files
+        /// that are nobody's notes (desktop.ini and the like) are not worth a line.
+        /// </summary>
+        public string SkippedSummary
+        {
+            get
+            {
+                var copies = _skipped.Count(s => s.IsCopy);
+                var unreadable = SkippedNotes.Count() - copies;
+                var parts = new List<string>();
+                if (copies > 0) parts.Add(copies == 1 ? "Two people changed one note at once. One version is not shown." : copies + " second versions of notes are not shown: two people changed them at once.");
+                if (unreadable > 0) parts.Add(unreadable == 1 ? "1 note file could not be read." : unreadable + " note files could not be read.");
+                return parts.Count == 0 ? null : string.Join(" ", parts);
+            }
+        }
+
+        public string SkippedDetails => string.Join(Environment.NewLine, SkippedNotes.Select(s => Path.GetFileName(s.Path) + " – " + s.Reason));
+
+        private IEnumerable<SkippedFile> SkippedNotes => _skipped.Where(s => s.IsCopy || s.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
 
         // ------------------------------------------------------------------ other models in the same folder
 
         /// <summary>The open model, as written in new issues.</summary>
         public IssueModel CurrentModel => _model == null ? null : new IssueModel { Guid = _model.ModelGuid, Name = _model.Name };
 
-        /// <summary>"2 issues here belong to another model: P123_EL", or null when every issue is this model's.</summary>
+        /// <summary>"2 notes in this folder belong to another model: P123_EL", or null when every note is this model's.</summary>
         public string OtherModelsText
         {
             get
@@ -109,7 +151,7 @@ namespace Stickies.Session
                 if (others.Count == 0) return null;
                 var names = others.Select(i => i.Model?.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList();
-                return (others.Count == 1 ? "1 issue in this folder belongs" : others.Count + " issues in this folder belong") + " to " +
+                return (others.Count == 1 ? "1 note in this folder belongs" : others.Count + " notes in this folder belong") + " to " +
                        (names.Count == 1 ? "another model: " + names[0] : names.Count == 0 ? "another model" : "other models: " + string.Join(", ", names));
             }
         }
@@ -132,6 +174,7 @@ namespace Stickies.Session
         {
             _all = all;
             _issues = ShowOtherModels ? all : all.Where(i => !i.IsOtherModel).ToList();
+            ForYouCount = _issues.Count(i => IssueQuery.NeedsUser(i, Me));
         }
 
         private static void MarkOtherModels(IEnumerable<Issue> issues, IssueModel open, string modelPath)
@@ -175,6 +218,7 @@ namespace Stickies.Session
                     _settings.MarkupFolder = root; // an old _markup folder was renamed to _stickies
                     SaveSettings();
                 }
+                _modelFolderFound = root == null && ProposedFolder != null && Directory.Exists(Path.GetDirectoryName(ProposedFolder));
                 if (root == null) State = SessionState.NeedsFolder;
                 else Connect(root);
             }
@@ -254,7 +298,7 @@ namespace Stickies.Session
             catch (Exception ex)
             {
                 AppLog.Error("Setting up the Stickies folder failed: " + root, ex);
-                Fail("Could not set up the Stickies folder " + root + ": " + ex.Message);
+                Fail("The folder " + root + " could not be set up: " + ex.Message);
             }
         }
 
@@ -275,11 +319,12 @@ namespace Stickies.Session
                 _watcher.Changed += (s, e) => _dispatcher.BeginInvoke(new Action(Reload));
                 State = SessionState.Connected;
                 Reload();
+                RegisterMe(_store);
             }
             catch (Exception ex)
             {
                 AppLog.Error("Opening the Stickies folder failed: " + root, ex);
-                Fail("Could not open the Stickies folder " + root + ": " + ex.Message);
+                Fail("The folder " + root + " could not be opened: " + ex.Message);
             }
         }
 
@@ -291,8 +336,28 @@ namespace Stickies.Session
             _watcher?.Dispose();
             _watcher = null;
             _store = null;
-            _all = _issues = new Issue[0];
+            SetIssues(new Issue[0]);
+            People = PeopleBook.Empty;
             _skipped = new SkippedFile[0];
+        }
+
+        /// <summary>
+        /// Adds this user to the project's people, so that colleagues see and can pick their real name. Nothing waits for it.
+        /// </summary>
+        private void RegisterMe(IssueStore store)
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (new PeopleStore(store.Folder).Register(Me, _myName.Value))
+                        _dispatcher.BeginInvoke(new Action(() => { if (ReferenceEquals(store, _store)) Reload(); }));
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("Adding this user to the project's people failed: " + ex.Message);
+                }
+            });
         }
 
         /// <summary>Reads <c>active/</c> again (off the UI thread); the newest request wins.</summary>
@@ -307,7 +372,10 @@ namespace Stickies.Session
             {
                 var loaded = store.LoadAll();
                 MarkOtherModels(loaded.Issues, open, modelPath);
-                return loaded;
+                var people = new PeopleBook(new PeopleStore(store.Folder).Load());
+                // Someone typed a colleague's real name: the note is that colleague's all the same.
+                foreach (var issue in loaded.Issues) issue.Assignee = people.UserOf(issue.Assignee);
+                return new { loaded.Issues, loaded.Skipped, People = people };
             }).ContinueWith(t => _dispatcher.BeginInvoke(new Action(() =>
             {
                 if (generation != _loadGeneration) return; // a newer load or another model took over
@@ -316,6 +384,7 @@ namespace Stickies.Session
                     AppLog.Error("Loading issues failed", t.Exception?.GetBaseException());
                     return;
                 }
+                People = t.Result.People;
                 SetIssues(t.Result.Issues);
                 _skipped = t.Result.Skipped;
                 foreach (var s in _skipped) AppLog.Warn("Skipped " + s.Path + ": " + s.Reason);
@@ -336,6 +405,20 @@ namespace Stickies.Session
             {
                 issue.IsOtherModel = _all.Any(i => i.Id == issue.Id && i.IsOtherModel);
                 SetIssues(_all.Where(i => i.Id != issue.Id).Concat(new[] { issue }).ToList());
+                RefreshAll();
+                IssuesChanged?.Invoke(this, EventArgs.Empty);
+            }
+            return outcome;
+        }
+
+        /// <summary>Deletes an issue, unless somebody changed it since (<see cref="SaveOutcome.Conflict"/>).</summary>
+        public async Task<SaveOutcome> DeleteAsync(Issue issue)
+        {
+            var store = _store ?? throw new InvalidOperationException("No Stickies folder is connected.");
+            var outcome = await Task.Run(() => store.Delete(issue.Id, issue.Modified));
+            if (outcome == SaveOutcome.Saved && ReferenceEquals(store, _store))
+            {
+                SetIssues(_all.Where(i => i.Id != issue.Id).ToList());
                 RefreshAll();
                 IssuesChanged?.Invoke(this, EventArgs.Empty);
             }

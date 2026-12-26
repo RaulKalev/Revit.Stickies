@@ -33,6 +33,7 @@ namespace Stickies
 
         private RibbonPanel _ribbonPanel;
         private PushButton _paneButton;
+        private PushButton _addButton;
         private PushButton _overlayButton;
         private MarkupPane _pane;
         private MarkupSession _session;
@@ -40,6 +41,7 @@ namespace Stickies
         private RevitRequests _requests;
         private Revit.Overlay.MarkerOverlay _markers;
         private PaneWindow _window;
+        private int _forYou;
 
         public Result OnStartup(UIControlledApplication application)
         {
@@ -48,7 +50,8 @@ namespace Stickies
             _ribbonPanel = application.CreateOrSelectPanel(TabName, PanelName);
 
             _paneButton = _ribbonPanel.CreatePushButton<TogglePaneCommand>("Stickies");
-            _paneButton.SetToolTip("Show or hide the Stickies panel.");
+            _addButton = _ribbonPanel.CreatePushButton<AddNoteCommand>("Add\nnote");
+            _addButton.SetToolTip("Put a note on this view: press the button, then click the spot. An element that is already selected is used at once.\n\nRevit's Keyboard Shortcuts (KS) can give this a key of its own.");
             _overlayButton = _ribbonPanel.CreatePushButton<ToggleOverlayCommand>("Markers");
             UpdateRibbon();
 
@@ -58,6 +61,8 @@ namespace Stickies
             _markers = new Revit.Overlay.MarkerOverlay(application, _requests, Overlay); // registers the DirectContext3D server
             _pane = new MarkupPane(Overlay, _session, new RevitHost(_requests), _markers);
             _markers.MarkerClicked += OnMarkerClicked;
+            _session.IssuesChanged += OnForYouChanged;
+            _session.PropertyChanged += OnForYouChanged;
             if (!PaneShell.Attach(_pane)) AppLog.Info("The docked Stickies pane is not available in this session; the panel opens in a window.");
 
             Overlay.Changed += OnOverlayChanged;
@@ -76,6 +81,11 @@ namespace Stickies
             CloseWindow(reattach: false);
             _tracker?.Dispose();
             _tracker = null;
+            if (_session != null)
+            {
+                _session.IssuesChanged -= OnForYouChanged;
+                _session.PropertyChanged -= OnForYouChanged;
+            }
             _session?.Dispose();
             _session = null;
             if (_markers != null) _markers.MarkerClicked -= OnMarkerClicked;
@@ -126,6 +136,13 @@ namespace Stickies
             OpenWindow(app, activate: false);
         }
 
+        /// <summary>The ribbon's "Add note": the panel opens if it is closed, and Revit asks for the spot.</summary>
+        internal void AddNote(UIApplication app)
+        {
+            ShowPanel(app);
+            _pane?.ViewModel.AddFromRibbon();
+        }
+
         private void OpenWindow(UIApplication app, bool activate)
         {
             PaneShell.Detach(_pane);
@@ -157,23 +174,39 @@ namespace Stickies
 
         private void OnOverlayChanged(object sender, EventArgs e) => UpdateRibbon();
 
-        /// <summary>Icons follow Revit's theme (light icon on the dark theme); the Markers button shows its state.</summary>
+        private void OnForYouChanged(object sender, EventArgs e)
+        {
+            var count = _session?.ForYouCount ?? 0;
+            if (count == _forYou) return;
+            _forYou = count;
+            UpdateRibbon();
+        }
+
+        /// <summary>
+        /// Icons follow Revit's theme (light icon on the dark theme); the Stickies button tells how many notes wait for this
+        /// user, also while the panel is closed; the Markers button shows its state.
+        /// </summary>
         private void UpdateRibbon()
         {
             try
             {
                 var dark = UIThemeManager.CurrentTheme == UITheme.Dark;
                 var icon = dark ? DarkIcon : LightIcon;
-                _paneButton?.SetLargeImage(icon).SetImage(icon);
+                _paneButton?.SetLargeImage(icon).SetImage(icon)
+                    .SetText(_forYou == 0 ? "Stickies" : "Stickies\n" + _forYou + " for you")
+                    .SetToolTip("Show or hide the Stickies panel, with the notes of this project." +
+                                (_forYou == 0 ? "" : _forYou == 1 ? "\n\n1 note is waiting for you." : "\n\n" + _forYou + " notes are waiting for you."));
+
+                var colour = dark ? Color.FromRgb(0xF2, 0xF2, 0xF2) : Color.FromRgb(0x3A, 0x3A, 0x3C);
+                _addButton?.SetLargeImage(RibbonIcons.AddNote(32, colour)).SetImage(RibbonIcons.AddNote(16, colour));
 
                 if (_overlayButton == null) return;
                 var on = Overlay.IsVisible;
-                var colour = dark ? Color.FromRgb(0xF2, 0xF2, 0xF2) : Color.FromRgb(0x3A, 0x3A, 0x3C);
                 _overlayButton
                     .SetLargeImage(RibbonIcons.Eye(on, 32, colour))
                     .SetImage(RibbonIcons.Eye(on, 16, colour))
                     .SetText(on ? "Markers\nOn" : "Markers\nOff")
-                    .SetToolTip(on ? "Review markers are shown on views. Click to hide them." : "Review markers are hidden. Click to show them on views.");
+                    .SetToolTip(on ? "The numbered markers of the notes are shown on views. Click to hide them." : "The numbered markers of the notes are hidden. Click to show them on views.");
             }
             catch (Exception ex)
             {

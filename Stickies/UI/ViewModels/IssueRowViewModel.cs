@@ -11,18 +11,20 @@ namespace Stickies.UI.ViewModels
     {
         private TargetState _target;
         private bool _hasDraft;
+        private readonly PeopleViewModel _people;
 
-        public IssueRowViewModel(Issue issue, DateTimeOffset now, string me)
+        public IssueRowViewModel(Issue issue, DateTimeOffset now, PeopleViewModel people)
         {
+            _people = people;
             Issue = issue;
-            Who = Display.Who(issue, me);
-            IsForMe = !issue.IsDone && IssueQuery.SameUser(issue.Assignee, me);
+            Who = people.Whose(issue);
+            IsForMe = IssueQuery.NeedsUser(issue, people.Me);
             When = Display.When(issue.Modified, now);
         }
 
         public Issue Issue { get; }
 
-        /// <summary>"for you", "for joonas", or "by mari" when nobody has the issue.</summary>
+        /// <summary>Whose turn it is (see <see cref="PeopleViewModel.Whose"/>): "for you", "for Mari Mets to check", "by you".</summary>
         public string Who { get; }
 
         /// <summary>Waiting for this user: stands out in the list.</summary>
@@ -42,6 +44,10 @@ namespace Stickies.UI.ViewModels
         public bool IsHighPriority => Issue.Priority == IssuePriority.High;
         public bool IsLowPriority => Issue.Priority == IssuePriority.Low;
         public bool IsDone => Issue.IsDone;
+
+        /// <summary>Finished, and nothing left to do for this user: the row steps back.</summary>
+        public bool IsFaded => IsDone && !IsForMe;
+
         public int CommentCount => Issue.Comments?.Count ?? 0;
         public bool HasComments => CommentCount > 0;
 
@@ -53,12 +59,13 @@ namespace Stickies.UI.ViewModels
 
         public string ToolTip =>
             Title + Environment.NewLine + StatusText + " · " + Display.Priority(Issue.Priority) + " priority" + Environment.NewLine +
-            "Created by " + Issue.Author + ", " + Display.Exact(Issue.Created) + Environment.NewLine +
-            "Changed " + Display.Exact(Issue.Modified) + Environment.NewLine +
+            "Added by " + _people.You(Issue.Author) + ", " + Display.Exact(Issue.Created) + Environment.NewLine +
+            (string.IsNullOrWhiteSpace(Issue.Assignee) ? "" : "Assigned to " + _people.You(Issue.Assignee) + Environment.NewLine) +
+            "Last changed " + Display.Exact(Issue.Modified) + Environment.NewLine +
             (Issue.IsArchived ? "Archived (done and unchanged for over a week)" + Environment.NewLine : "") +
             (Issue.IsOtherModel ? Display.OtherModel(Issue) + Environment.NewLine : "") +
             (Issue.View != null ? "In " + Issue.View.Name + Environment.NewLine : "") +
-            "Double-click to open the view";
+            "Double-click to go to its view";
 
         public TargetState Target
         {

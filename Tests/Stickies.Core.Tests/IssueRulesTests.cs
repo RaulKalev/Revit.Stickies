@@ -111,6 +111,129 @@ namespace Stickies.Core.Tests
         }
 
         [Fact]
+        public void The_author_closes_at_once_where_others_resolve()
+        {
+            foreach (var status in new[] { IssueStatus.Open, IssueStatus.InProgress })
+            {
+                var issue = Make("x", status, author: "raul");
+                Assert.Contains(IssueStatus.Closed, IssueWorkflow.NextStatuses(issue, "raul"));
+                Assert.DoesNotContain(IssueStatus.Resolved, IssueWorkflow.NextStatuses(issue, "raul"));
+                Assert.Contains(IssueStatus.Resolved, IssueWorkflow.NextStatuses(issue, "joonas"));
+                Assert.DoesNotContain(IssueStatus.Closed, IssueWorkflow.NextStatuses(issue, "joonas"));
+            }
+        }
+
+        [Theory]
+        [InlineData(IssueStatus.InProgress)]
+        [InlineData(IssueStatus.Resolved)]
+        public void Whoever_takes_up_an_unassigned_issue_has_it(IssueStatus status)
+        {
+            var issue = Make("x", author: "raul");
+            IssueWorkflow.SetStatus(issue, status, "joonas", T0);
+            Assert.Equal("joonas", issue.Assignee);
+
+            issue = Make("x", author: "raul", assignee: "mari");
+            IssueWorkflow.SetStatus(issue, status, "joonas", T0);
+            Assert.Equal("mari", issue.Assignee);
+        }
+
+        [Fact]
+        public void Closing_leaves_an_unassigned_issue_unassigned()
+        {
+            var issue = Make("x", author: "raul");
+            IssueWorkflow.SetStatus(issue, IssueStatus.Closed, "raul", T0);
+            Assert.Null(issue.Assignee);
+        }
+
+        [Fact]
+        public void An_issue_needs_who_is_to_fix_it_and_then_its_author()
+        {
+            var issue = Make("x", author: "raul", assignee: "joonas");
+            Assert.True(IssueQuery.NeedsUser(issue, "Joonas"));
+            Assert.False(IssueQuery.NeedsUser(issue, "raul"));
+
+            IssueWorkflow.SetStatus(issue, IssueStatus.Resolved, "joonas", T0);
+            Assert.False(IssueQuery.NeedsUser(issue, "joonas"));
+            Assert.True(IssueQuery.NeedsUser(issue, "raul"));
+            issue.IsArchived = true; // resolved and untouched for a week
+            Assert.False(IssueQuery.NeedsUser(issue, "raul"));
+            issue.IsArchived = false;
+
+            IssueWorkflow.SetStatus(issue, IssueStatus.Closed, "raul", T0);
+            Assert.False(IssueQuery.NeedsUser(issue, "raul"));
+            Assert.False(IssueQuery.NeedsUser(issue, "joonas"));
+        }
+
+        [Fact]
+        public void Nobody_is_asked_to_check_their_own_fix()
+        {
+            var issue = Make("x", author: "raul");
+            IssueWorkflow.SetStatus(issue, IssueStatus.Resolved, "raul", T0);
+            Assert.False(IssueQuery.NeedsUser(issue, "raul"));
+        }
+
+        [Fact]
+        public void Only_a_note_nobody_else_has_worked_on_can_be_deleted()
+        {
+            Assert.True(IssueWorkflow.CanDelete(Make("x", author: "raul", assignee: "joonas"), "RAUL"));
+            Assert.False(IssueWorkflow.CanDelete(Make("x", author: "raul"), "joonas"));
+
+            var issue = Make("x", author: "raul");
+            IssueWorkflow.AddComment(issue, "raul", "Never mind", T0);
+            Assert.True(IssueWorkflow.CanDelete(issue, "raul"));
+            IssueWorkflow.AddComment(issue, "joonas", "On it", T0);
+            Assert.False(IssueWorkflow.CanDelete(issue, "raul"));
+
+            issue = Make("x", author: "raul");
+            IssueWorkflow.SetStatus(issue, IssueStatus.InProgress, "joonas", T0);
+            Assert.False(IssueWorkflow.CanDelete(issue, "raul"));
+            IssueWorkflow.SetStatus(issue, IssueStatus.Resolved, "joonas", T0);
+            Assert.False(IssueWorkflow.CanDelete(issue, "raul"));
+
+            issue = Make("x", author: "raul");
+            issue.IsArchived = true;
+            Assert.False(IssueWorkflow.CanDelete(issue, "raul"));
+        }
+
+        [Fact]
+        public void Scopes_show_what_their_buttons_say()
+        {
+            string[] In(string scope) => Sample().Where(i => NoteScope.Includes(scope, i, "joonas")).Select(i => i.Title).ToArray();
+            Assert.Equal(new[] { "Camera too close to door", "Wrong cable tray height" }, In(NoteScope.ForYou)); // to fix, and to check
+            Assert.Equal(new[] { "Camera too close to door", "Missing card reader" }, In(NoteScope.Active));
+            Assert.Equal(new[] { "Wrong cable tray height", "Duplicate smoke detector" }, In(NoteScope.Done));
+            Assert.Equal(4, In(NoteScope.All).Length);
+        }
+
+        [Fact]
+        public void The_list_starts_with_active_notes_also_after_an_update()
+        {
+            LocalSettings Old(params IssueStatus[] statuses)
+            {
+                var settings = new LocalSettings();
+                settings.Filter.Statuses.AddRange(statuses);
+                return settings;
+            }
+            Assert.Equal(NoteScope.Active, NoteScope.Of(null));
+            Assert.Equal(NoteScope.Active, NoteScope.Of(Old()));
+            Assert.Equal(NoteScope.Active, NoteScope.Of(Old(IssueStatus.Open, IssueStatus.InProgress)));
+            Assert.Equal(NoteScope.Done, NoteScope.Of(Old(IssueStatus.Resolved)));
+            Assert.Equal(NoteScope.Done, NoteScope.Of(Old(IssueStatus.Closed)));
+            Assert.Equal(NoteScope.All, NoteScope.Of(new LocalSettings { Scope = "all" }));
+            Assert.Equal(NoteScope.Active, NoteScope.Of(new LocalSettings { Scope = "something newer" }));
+        }
+
+        [Fact]
+        public void Search_and_sort_go_by_the_names_on_the_screen()
+        {
+            string NameOf(string user) => user == "joonas" ? "Zacharias Tamm" : user;
+            var issues = Sample();
+            Assert.Equal(3, IssueQuery.Apply(issues, new IssueFilter { Text = "tamm" }, null, NameOf).Count);
+            Assert.Equal(3, IssueQuery.Apply(issues, new IssueFilter { Text = "joonas" }, null, NameOf).Count);
+            Assert.Equal("Wrong cable tray height", IssueQuery.Apply(issues, null, new IssueSort { Column = "assignee", Descending = false }, NameOf)[0].Title);
+        }
+
+        [Fact]
         public void Closing_an_unresolved_issue_records_who_closed_it()
         {
             var issue = Make("x", IssueStatus.Open, author: "raul");
@@ -129,6 +252,29 @@ namespace Stickies.Core.Tests
             Assert.Equal(IssuePriority.High, issue.Priority);
             Assert.Equal(T0.AddDays(1), issue.Modified);
             Assert.Throws<ArgumentException>(() => IssueWorkflow.Edit(issue, " ", null, IssuePriority.Low, null, T0));
+        }
+
+        [Theory]
+        [InlineData("Title", "Details", "Title", "Details")]
+        [InlineData(" ", "Only details", "Only details", null)]
+        [InlineData(null, "First line\r\nand more", "First line", "and more")]
+        [InlineData(null, null, null, null)]
+        public void The_first_line_of_the_details_stands_in_for_a_title(string title, string body, string savedTitle, string savedBody)
+        {
+            IssueWorkflow.SplitTitle(ref title, ref body);
+            Assert.Equal(savedTitle, title);
+            Assert.Equal(savedBody, body);
+        }
+
+        [Fact]
+        public void A_long_first_line_is_cut_at_a_word_and_stays_in_the_details()
+        {
+            string title = null, body = string.Join(" ", Enumerable.Repeat("detector", 20));
+            var text = body;
+            IssueWorkflow.SplitTitle(ref title, ref body);
+            Assert.Equal(text, body);
+            Assert.EndsWith("detector…", title);
+            Assert.True(title.Length <= 81);
         }
 
         [Fact]
