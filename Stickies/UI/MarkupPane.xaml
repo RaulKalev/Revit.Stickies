@@ -5,11 +5,14 @@
     xmlns:local="clr-namespace:Stickies.UI"
     xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
     xmlns:vm="clr-namespace:Stickies.UI.ViewModels"
-    MinWidth="280"
+    MinWidth="240"
     Background="{DynamicResource Window.Background}"
     TextOptions.TextFormattingMode="Display"
     UseLayoutRounding="True">
-    <!--  Content of the Stickies dockable pane. Revit draws the pane frame; this is everything inside it.  -->
+    <!--
+        Content of the Stickies pane, docked or floating. Revit draws the pane frame; this is everything inside it. Same
+        design language as LightCalcs (docs/design.md). MarkupPane.xaml.cs places the list and the issue for the pane's size.
+    -->
 
     <UserControl.Resources>
         <ResourceDictionary>
@@ -21,24 +24,17 @@
 
             <local:ValueEqualsConverter x:Key="Equals" />
 
-            <!--  Centred message (empty and setup states)  -->
+            <!--  Empty and setup states: glyph, title, one line of guidance, centred in the space they have  -->
             <Style x:Key="PaneMessage" TargetType="{x:Type StackPanel}">
-                <Setter Property="Margin" Value="24" />
+                <Setter Property="Margin" Value="20,16" />
                 <Setter Property="MaxWidth" Value="300" />
                 <Setter Property="HorizontalAlignment" Value="Center" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
-            <Style x:Key="PaneMessageIcon" TargetType="{x:Type materialDesign:PackIcon}">
-                <Setter Property="Width" Value="32" />
-                <Setter Property="Height" Value="32" />
-                <Setter Property="HorizontalAlignment" Value="Center" />
-                <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}" />
-            </Style>
             <Style
                 x:Key="PaneMessageTitle"
-                BasedOn="{StaticResource Type.Section}"
+                BasedOn="{StaticResource Type.Heading}"
                 TargetType="{x:Type TextBlock}">
-                <Setter Property="Margin" Value="0,12,0,4" />
                 <Setter Property="HorizontalAlignment" Value="Center" />
                 <Setter Property="TextAlignment" Value="Center" />
                 <Setter Property="TextWrapping" Value="Wrap" />
@@ -47,90 +43,76 @@
                 x:Key="PaneMessageText"
                 BasedOn="{StaticResource Type.Secondary}"
                 TargetType="{x:Type TextBlock}">
+                <Setter Property="Margin" Value="0,4,0,0" />
                 <Setter Property="HorizontalAlignment" Value="Center" />
                 <Setter Property="TextAlignment" Value="Center" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
-            <!--  Issue status glyph (binds to Status): shape + colour, always next to a word or tooltip  -->
-            <Style x:Key="IssueStatusIcon" TargetType="{x:Type materialDesign:PackIcon}">
-                <Setter Property="Width" Value="16" />
-                <Setter Property="Height" Value="16" />
-                <Setter Property="Kind" Value="CircleOutline" />
-                <Setter Property="Foreground" Value="{DynamicResource Status.Info}" />
-                <Style.Triggers>
-                    <DataTrigger Binding="{Binding Status}" Value="InProgress">
-                        <Setter Property="Kind" Value="ProgressClock" />
-                        <Setter Property="Foreground" Value="{DynamicResource Status.Warning}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Status}" Value="Resolved">
-                        <Setter Property="Kind" Value="CheckCircleOutline" />
-                        <Setter Property="Foreground" Value="{DynamicResource Status.Ok}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Status}" Value="Closed">
-                        <Setter Property="Kind" Value="CheckCircle" />
-                        <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}" />
-                    </DataTrigger>
-                </Style.Triggers>
-            </Style>
-
-            <Style x:Key="FieldLabel" BasedOn="{StaticResource Type.Label}" TargetType="{x:Type TextBlock}">
+            <Style
+                x:Key="FieldLabel"
+                BasedOn="{StaticResource Type.Label}"
+                TargetType="{x:Type TextBlock}">
                 <Setter Property="Margin" Value="0,12,0,4" />
             </Style>
 
-            <!--  ============ One issue row ============  -->
+            <!--  How many issues a scope would show; hidden where the pane is too narrow for it  -->
+            <Style x:Key="ScopeCount" TargetType="{x:Type TextBlock}">
+                <Setter Property="Margin" Value="5,0,0,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+            </Style>
+            <Style
+                x:Key="ScopeSegment"
+                BasedOn="{StaticResource Segment}"
+                TargetType="{x:Type RadioButton}">
+                <Setter Property="Padding" Value="2,0" />
+                <Setter Property="GroupName" Value="Scope" />
+            </Style>
+
+            <!--  ============ One issue row: the marker's number, the title, then status, who and when ============  -->
             <DataTemplate x:Key="IssueRow" DataType="{x:Type vm:IssueRowViewModel}">
                 <Grid Background="Transparent" ToolTip="{Binding ToolTip}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="Auto" MinWidth="32" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <materialDesign:PackIcon
-                        Margin="0,1,0,0"
+                    <Border
+                        Margin="0,0,10,0"
                         VerticalAlignment="Top"
-                        AutomationProperties.Name="{Binding StatusText}"
-                        Style="{StaticResource IssueStatusIcon}" />
+                        Style="{StaticResource MarkerDisc}">
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Text="{Binding NumberText}" />
+                    </Border>
                     <StackPanel Grid.Column="1">
-                        <DockPanel>
-                            <materialDesign:PackIcon
-                                Width="14"
-                                Height="14"
-                                Margin="6,1,0,0"
+                        <DockPanel Margin="0,2,0,0">
+                            <Border
+                                Margin="8,0,0,0"
                                 VerticalAlignment="Top"
                                 DockPanel.Dock="Right"
-                                Foreground="{DynamicResource Status.Error}"
-                                Kind="ChevronDoubleUp"
+                                Style="{StaticResource Badge.Error}"
                                 ToolTip="High priority"
-                                Visibility="{Binding IsHighPriority, Converter={StaticResource BoolToVis}}" />
-                            <materialDesign:PackIcon
-                                Width="14"
-                                Height="14"
-                                Margin="6,1,0,0"
+                                Visibility="{Binding IsHighPriority, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="High" />
+                            </Border>
+                            <Border
+                                Margin="8,0,0,0"
                                 VerticalAlignment="Top"
                                 DockPanel.Dock="Right"
-                                Foreground="{DynamicResource Text.Tertiary}"
-                                Kind="ChevronDown"
+                                Style="{StaticResource Badge}"
                                 ToolTip="Low priority"
-                                Visibility="{Binding IsLowPriority, Converter={StaticResource BoolToVis}}" />
-                            <materialDesign:PackIcon
-                                Width="14"
-                                Height="14"
-                                Margin="6,1,0,0"
-                                VerticalAlignment="Top"
-                                AutomationProperties.Name="Unsaved text"
-                                DockPanel.Dock="Right"
-                                Foreground="{DynamicResource Accent}"
-                                Kind="PencilOutline"
-                                ToolTip="You typed something here that is not saved. Open the issue to go on."
-                                Visibility="{Binding HasDraft, Converter={StaticResource BoolToVis}}" />
+                                Visibility="{Binding IsLowPriority, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Low" />
+                            </Border>
                             <TextBlock
-                                Margin="0,0,6,0"
-                                DockPanel.Dock="Left"
-                                Foreground="{DynamicResource Text.Tertiary}"
-                                Text="{Binding NumberText}"
-                                ToolTip="The number on the marker in views"
-                                Visibility="{Binding NumberText, Converter={StaticResource NotEmptyToVis}}" />
-                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis">
+                                MaxHeight="36"
+                                Text="{Binding Title}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="Wrap">
                                 <TextBlock.Style>
                                     <Style TargetType="{x:Type TextBlock}">
                                         <Setter Property="FontWeight" Value="SemiBold" />
@@ -144,32 +126,53 @@
                                 </TextBlock.Style>
                             </TextBlock>
                         </DockPanel>
-                        <WrapPanel Margin="0,2,0,0">
-                            <TextBlock
-                                Margin="0,0,10,0"
-                                Style="{StaticResource Type.Caption}"
-                                Text="{Binding Meta}" />
+                        <DockPanel Margin="0,3,0,0">
                             <StackPanel
-                                Margin="0,0,10,0"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Top"
+                                DockPanel.Dock="Right"
                                 Orientation="Horizontal"
+                                ToolTip="Comments"
                                 Visibility="{Binding HasComments, Converter={StaticResource BoolToVis}}">
                                 <materialDesign:PackIcon
-                                    Width="12"
-                                    Height="12"
-                                    Margin="0,1,3,0"
+                                    Width="13"
+                                    Height="13"
+                                    Margin="0,0,3,0"
                                     VerticalAlignment="Center"
-                                    Foreground="{DynamicResource Text.Tertiary}"
+                                    Foreground="{DynamicResource Text.Secondary}"
                                     Kind="CommentOutline" />
-                                <TextBlock Style="{StaticResource Type.Caption}" Text="{Binding CommentCount}" />
+                                <TextBlock Style="{StaticResource Type.Secondary}" Text="{Binding CommentCount}" />
                             </StackPanel>
+                            <!--  In a narrow pane who and when go under the status  -->
+                            <WrapPanel>
+                                <StackPanel Margin="0,0,10,0" Orientation="Horizontal">
+                                    <materialDesign:PackIcon Style="{StaticResource StatusIcon}" />
+                                    <TextBlock Style="{StaticResource StatusWord}" Text="{Binding StatusText}" />
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource Type.Secondary}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"><Run Text="{Binding Who, Mode=OneWay}"><Run.Style><Style TargetType="{x:Type Run}"><Style.Triggers><DataTrigger Binding="{Binding IsForMe}" Value="True"><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Text.Primary}" /></DataTrigger></Style.Triggers></Style></Run.Style></Run><Run Text=" · " /><Run Text="{Binding When, Mode=OneWay}" /></TextBlock>
+                            </WrapPanel>
+                        </DockPanel>
+                        <!--  Only when something is out of the ordinary  -->
+                        <WrapPanel>
                             <Border
+                                Margin="0,4,6,0"
+                                Style="{StaticResource Badge.Accent}"
+                                ToolTip="You typed something here that is not saved. Open the issue to go on."
+                                Visibility="{Binding HasDraft, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Not saved" />
+                            </Border>
+                            <Border
+                                Margin="0,4,6,0"
+                                Style="{StaticResource Badge.Warning}"
+                                Visibility="{Binding HasTargetProblem, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding TargetText}" />
+                            </Border>
+                            <Border
+                                Margin="0,4,6,0"
                                 Style="{StaticResource Badge}"
                                 ToolTip="The model this issue was added in"
                                 Visibility="{Binding OtherModelName, Converter={StaticResource NotEmptyToVis}}">
-                                <TextBlock Text="{Binding OtherModelName}" />
-                            </Border>
-                            <Border Style="{StaticResource Badge.Warning}" Visibility="{Binding HasTargetProblem, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="{Binding TargetText}" />
+                                <TextBlock Text="{Binding OtherModelName}" TextTrimming="CharacterEllipsis" />
                             </Border>
                         </WrapPanel>
                     </StackPanel>
@@ -179,67 +182,138 @@
     </UserControl.Resources>
 
     <Grid
+        x:Name="Root"
         Background="{DynamicResource Window.Background}"
         TextElement.FontFamily="{StaticResource Font.Text}"
         TextElement.FontSize="{StaticResource FontSize.Body}"
         TextElement.Foreground="{DynamicResource Text.Primary}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="52" />
+            <RowDefinition x:Name="HeaderRow" Height="52" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!--  Header: title, marker visibility, appearance toggle  -->
+        <!--  Header: what this is and which model it shows; what the views show; everything rarely needed in the menu  -->
         <Border
             Background="{DynamicResource Toolbar.Material}"
             BorderBrush="{DynamicResource Separator}"
             BorderThickness="0,0,0,1">
-            <DockPanel Margin="16,0,10,0">
-                <Button
-                    x:Name="ThemeButton"
-                    VerticalAlignment="Center"
-                    AutomationProperties.Name="Switch between dark and light appearance"
-                    Click="ToggleTheme_Click"
+            <DockPanel Margin="12,0,8,0">
+                <!--  The floating window's own buttons (PaneWindow); empty while docked  -->
+                <StackPanel
+                    x:Name="WindowButtons"
+                    Margin="4,0,-8,0"
                     DockPanel.Dock="Right"
-                    Style="{StaticResource Button.Icon}"
-                    ToolTip="Switch between dark and light appearance">
+                    Orientation="Horizontal" />
+                <Border
+                    Width="26"
+                    Height="26"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource Accent}"
+                    CornerRadius="7"
+                    DockPanel.Dock="Left">
                     <materialDesign:PackIcon
-                        x:Name="ThemeIcon"
                         Width="16"
                         Height="16"
-                        Kind="WeatherNight" />
-                </Button>
-                <ToggleButton
-                    x:Name="CardsButton"
-                    Margin="0,0,2,0"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Foreground="{DynamicResource Text.OnAccent}"
+                        Kind="NoteTextOutline" />
+                </Border>
+                <StackPanel
                     VerticalAlignment="Center"
-                    AutomationProperties.Name="Show issues as sticky-note cards"
-                    Click="ToggleCards_Click"
                     DockPanel.Dock="Right"
-                    Style="{StaticResource Button.Icon}">
-                    <materialDesign:PackIcon
-                        x:Name="CardsIcon"
-                        Width="16"
-                        Height="16"
-                        Kind="NoteOutline" />
-                </ToggleButton>
-                <ToggleButton
-                    x:Name="MarkersButton"
-                    Margin="0,0,2,0"
-                    VerticalAlignment="Center"
-                    AutomationProperties.Name="Show markers on views"
-                    Click="ToggleMarkers_Click"
-                    DockPanel.Dock="Right"
-                    Style="{StaticResource Button.Icon}">
-                    <materialDesign:PackIcon
-                        x:Name="MarkersIcon"
-                        Width="16"
-                        Height="16"
-                        Kind="EyeOutline" />
-                </ToggleButton>
-                <TextBlock
-                    VerticalAlignment="Center"
-                    FontWeight="SemiBold"
-                    Text="Stickies" />
+                    Orientation="Horizontal"
+                    WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ToggleButton
+                        x:Name="MarkersButton"
+                        AutomationProperties.Name="Show markers on views"
+                        Click="ToggleMarkers_Click"
+                        Style="{StaticResource Button.Icon.Toggle}">
+                        <materialDesign:PackIcon
+                            x:Name="MarkersIcon"
+                            Width="16"
+                            Height="16"
+                            Kind="EyeOutline" />
+                    </ToggleButton>
+                    <ToggleButton
+                        x:Name="CardsButton"
+                        Margin="2,0,0,0"
+                        AutomationProperties.Name="Show issues as sticky-note cards"
+                        Click="ToggleCards_Click"
+                        Style="{StaticResource Button.Icon.Toggle}">
+                        <materialDesign:PackIcon
+                            x:Name="CardsIcon"
+                            Width="16"
+                            Height="16"
+                            Kind="NoteOutline" />
+                    </ToggleButton>
+                    <Button
+                        x:Name="MenuButton"
+                        Margin="2,0,0,0"
+                        AutomationProperties.Name="More"
+                        Click="Menu_Click"
+                        Style="{StaticResource Button.Icon}"
+                        ToolTip="Appearance, issue folder, reload">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="PaneMenu" Opened="Menu_Opened">
+                                <MenuItem x:Name="ThemeItem" Click="ToggleTheme_Click" Header="Light appearance">
+                                    <MenuItem.Icon>
+                                        <materialDesign:PackIcon x:Name="ThemeIcon" Kind="WhiteBalanceSunny" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <Separator Style="{StaticResource MenuSeparator}" />
+                                <MenuItem
+                                    x:Name="OpenFolderItem"
+                                    Click="OpenFolder_Click"
+                                    Header="Open the issue folder">
+                                    <MenuItem.Icon>
+                                        <materialDesign:PackIcon Kind="FolderOpenOutline" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem
+                                    x:Name="ChangeFolderItem"
+                                    Click="ChooseFolder_Click"
+                                    Header="Use another folder…"
+                                    ToolTip="Keep this model's issues in another shared folder">
+                                    <MenuItem.Icon>
+                                        <materialDesign:PackIcon Kind="FolderCogOutline" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem
+                                    x:Name="ReloadItem"
+                                    Click="Reload_Click"
+                                    Header="Reload issues"
+                                    InputGestureText="F5"
+                                    ToolTip="Changes by others appear by themselves; reload only when Dropbox was paused">
+                                    <MenuItem.Icon>
+                                        <materialDesign:PackIcon Kind="Refresh" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                        <materialDesign:PackIcon
+                            Width="16"
+                            Height="16"
+                            Kind="DotsHorizontal" />
+                    </Button>
+                </StackPanel>
+                <StackPanel
+                    x:Name="Identity"
+                    Margin="10,0,8,0"
+                    VerticalAlignment="Center">
+                    <TextBlock
+                        FontWeight="SemiBold"
+                        Text="Stickies"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        x:Name="ModelCaption"
+                        Style="{StaticResource Type.Caption}"
+                        Text="{Binding Session.ModelTitle}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap"
+                        ToolTip="{Binding Session.ModelTitle}"
+                        Visibility="{Binding Session.ModelTitle, Converter={StaticResource NotEmptyToVis}}" />
+                </StackPanel>
             </DockPanel>
         </Border>
 
@@ -247,59 +321,68 @@
         <Grid Grid.Row="1">
             <!--  No project open / family document  -->
             <StackPanel Style="{StaticResource PaneMessage}" Visibility="{Binding Session.IsNoModel, Converter={StaticResource BoolToVis}}">
-                <materialDesign:PackIcon Kind="FileOutline" Style="{StaticResource PaneMessageIcon}" />
+                <materialDesign:PackIcon Kind="FileOutline" Style="{StaticResource EmptyGlyph}" />
                 <TextBlock Style="{StaticResource PaneMessageTitle}" Text="No project open" />
                 <TextBlock Style="{StaticResource PaneMessageText}" Text="Open a project to see its review issues." />
             </StackPanel>
             <StackPanel Style="{StaticResource PaneMessage}" Visibility="{Binding Session.IsFamily, Converter={StaticResource BoolToVis}}">
-                <materialDesign:PackIcon Kind="FileOutline" Style="{StaticResource PaneMessageIcon}" />
+                <materialDesign:PackIcon Kind="FileOutline" Style="{StaticResource EmptyGlyph}" />
                 <TextBlock Style="{StaticResource PaneMessageTitle}" Text="Family document" />
                 <TextBlock Style="{StaticResource PaneMessageText}" Text="Review issues belong to project models. Switch to a project to see them." />
             </StackPanel>
 
             <!--  No Stickies folder yet: asked once, then remembered  -->
-            <StackPanel Style="{StaticResource PaneMessage}" Visibility="{Binding Session.NeedsFolder, Converter={StaticResource BoolToVis}}">
-                <materialDesign:PackIcon Kind="FolderOutline" Style="{StaticResource PaneMessageIcon}" />
-                <TextBlock Style="{StaticResource PaneMessageTitle}" Text="Where should issues be kept?" />
-                <TextBlock Style="{StaticResource PaneMessageText}" Text="Issues are shared as files in a _stickies folder inside the project's Dropbox folder." />
-                <StackPanel Visibility="{Binding Session.CanCreateNextToModel, Converter={StaticResource BoolToVis}}">
-                    <Button
-                        Margin="0,16,0,0"
-                        HorizontalAlignment="Center"
-                        Click="CreateNextToModel_Click"
-                        Content="Create next to the model"
-                        Style="{StaticResource Button.Primary}"
-                        ToolTip="{Binding Session.ProposedFolder}" />
-                    <TextBlock
-                        MaxWidth="260"
-                        Margin="0,6,0,0"
-                        HorizontalAlignment="Center"
-                        Style="{StaticResource Type.Caption}"
-                        Text="{Binding Session.ProposedFolder}"
-                        TextAlignment="Center"
-                        TextWrapping="Wrap" />
-                </StackPanel>
-                <TextBlock
-                    Margin="0,12,0,0"
-                    Style="{StaticResource PaneMessageText}"
-                    Text="This model is not saved in a folder (unsaved, cloud or server model). Choose the project's shared folder."
-                    Visibility="{Binding Session.CanCreateNextToModel, Converter={StaticResource InverseBoolToVis}}" />
-                <Button
-                    Margin="0,10,0,0"
-                    HorizontalAlignment="Center"
-                    Click="ChooseFolder_Click"
-                    Content="Choose folder…"
-                    Style="{StaticResource Button.Secondary}"
-                    ToolTip="Pick the project's shared folder (or an existing _stickies folder)" />
-            </StackPanel>
+            <ScrollViewer Style="{StaticResource PageScroll}" Padding="0" Visibility="{Binding Session.NeedsFolder, Converter={StaticResource BoolToVis}}">
+                <Border
+                    MaxWidth="340"
+                    Margin="12"
+                    Padding="16,20"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource Card}">
+                    <StackPanel>
+                        <materialDesign:PackIcon Kind="FolderOutline" Style="{StaticResource EmptyGlyph}" />
+                        <TextBlock Style="{StaticResource PaneMessageTitle}" Text="Where should issues be kept?" />
+                        <TextBlock Style="{StaticResource PaneMessageText}" Text="Issues are shared as files in a _stickies folder inside the project's Dropbox folder." />
+                        <StackPanel Visibility="{Binding Session.CanCreateNextToModel, Converter={StaticResource BoolToVis}}">
+                            <Button
+                                Margin="0,16,0,0"
+                                HorizontalAlignment="Center"
+                                Click="CreateNextToModel_Click"
+                                Content="Create next to the model"
+                                Style="{StaticResource Button.Primary}"
+                                ToolTip="{Binding Session.ProposedFolder}" />
+                            <TextBlock
+                                Margin="0,6,0,0"
+                                HorizontalAlignment="Center"
+                                Style="{StaticResource Type.Caption}"
+                                Foreground="{DynamicResource Text.Secondary}"
+                                Text="{Binding Session.ProposedFolder}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <TextBlock
+                            Margin="0,12,0,0"
+                            Style="{StaticResource PaneMessageText}"
+                            Text="This model is not saved in a folder (unsaved, cloud or server model). Choose the project's shared folder."
+                            Visibility="{Binding Session.CanCreateNextToModel, Converter={StaticResource InverseBoolToVis}}" />
+                        <Button
+                            Margin="0,10,0,0"
+                            HorizontalAlignment="Center"
+                            Click="ChooseFolder_Click"
+                            Content="Choose folder…"
+                            Style="{StaticResource Button.Secondary}"
+                            ToolTip="Pick the project's shared folder (or an existing _stickies folder)" />
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
 
             <!--  Error  -->
             <StackPanel Style="{StaticResource PaneMessage}" Visibility="{Binding Session.HasError, Converter={StaticResource BoolToVis}}">
                 <materialDesign:PackIcon
                     Foreground="{DynamicResource Status.Error}"
                     Kind="AlertCircleOutline"
-                    Style="{StaticResource PaneMessageIcon}" />
-                <TextBlock Style="{StaticResource PaneMessageTitle}" Text="Markup is not available" />
+                    Style="{StaticResource EmptyGlyph}" />
+                <TextBlock Style="{StaticResource PaneMessageTitle}" Text="The issues cannot be shown" />
                 <TextBlock Style="{StaticResource PaneMessageText}" Text="{Binding Session.ErrorMessage}" />
                 <Button
                     Margin="0,16,0,0"
@@ -312,654 +395,963 @@
             <!--  ============ Connected: the issue panel ============  -->
             <Grid x:Name="IssuePanel" Visibility="{Binding Session.IsConnected, Converter={StaticResource BoolToVis}}">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition x:Name="ListRow" Height="*" MinHeight="80" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition x:Name="EditorRow" Height="0" />
-                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!--  Filter bar: search, filters popover, add  -->
-                <DockPanel Margin="12,10,12,6">
-                    <Button
-                        Margin="6,0,0,0"
-                        Padding="10,0"
-                        AutomationProperties.Name="Add issue"
-                        Command="{Binding AddIssueCommand}"
-                        DockPanel.Dock="Right"
-                        Style="{StaticResource Button.Primary}"
-                        ToolTip="Add an issue in the active view: select an element first, or click the spot">
-                        <StackPanel Orientation="Horizontal">
-                            <materialDesign:PackIcon Kind="Plus" Style="{StaticResource ButtonIconLabel}" />
-                            <TextBlock Text="Add" />
-                        </StackPanel>
-                    </Button>
-                    <Grid Margin="6,0,0,0" DockPanel.Dock="Right">
-                        <ToggleButton
-                            x:Name="FiltersButton"
-                            Width="{StaticResource Size.Control}"
-                            Height="{StaticResource Size.Control}"
-                            AutomationProperties.Name="Filters and sort"
-                            IsHitTestVisible="{Binding IsOpen, ElementName=FiltersPopup, Converter={StaticResource Not}}"
-                            Style="{StaticResource Button.Icon}"
-                            ToolTip="Filter by priority and people, and sort">
-                            <Grid>
-                                <materialDesign:PackIcon
-                                    Width="16"
-                                    Height="16"
-                                    Kind="FilterVariant" />
-                                <Ellipse
-                                    Width="7"
-                                    Height="7"
-                                    Margin="0,-3,-5,0"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    Fill="{DynamicResource Accent}"
-                                    Visibility="{Binding HasActiveFilters, Converter={StaticResource BoolToVis}}" />
-                            </Grid>
-                        </ToggleButton>
-                        <Popup
-                            x:Name="FiltersPopup"
-                            AllowsTransparency="True"
-                            IsOpen="{Binding IsChecked, ElementName=FiltersButton}"
-                            Placement="Bottom"
-                            PlacementTarget="{Binding ElementName=FiltersButton}"
-                            PopupAnimation="Fade"
-                            StaysOpen="False"
-                            VerticalOffset="4">
-                            <Border
-                                Width="260"
-                                Margin="0,0,14,14"
-                                Padding="16,12,16,16"
-                                Style="{StaticResource PopupSurface}">
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource Type.Label}" Text="Priority" />
-                                    <StackPanel Margin="0,4,0,0" Orientation="Horizontal">
-                                        <CheckBox
-                                            Margin="0,0,14,0"
-                                            Content="High"
-                                            IsChecked="{Binding PriorityHigh}"
-                                            Style="{StaticResource Input.Check}" />
-                                        <CheckBox
-                                            Margin="0,0,14,0"
-                                            Content="Normal"
-                                            IsChecked="{Binding PriorityNormal}"
-                                            Style="{StaticResource Input.Check}" />
-                                        <CheckBox
-                                            Content="Low"
-                                            IsChecked="{Binding PriorityLow}"
-                                            Style="{StaticResource Input.Check}" />
-                                    </StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Author" />
-                                    <ComboBox
-                                        AutomationProperties.Name="Author"
-                                        DisplayMemberPath="Text"
-                                        ItemsSource="{Binding PeopleChoices}"
-                                        SelectedValue="{Binding Author}"
-                                        SelectedValuePath="Value"
-                                        Style="{StaticResource Input.Combo}" />
-                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Assignee" />
-                                    <ComboBox
-                                        AutomationProperties.Name="Assignee"
-                                        DisplayMemberPath="Text"
-                                        ItemsSource="{Binding PeopleChoices}"
-                                        SelectedValue="{Binding AssigneeFilter}"
-                                        SelectedValuePath="Value"
-                                        Style="{StaticResource Input.Combo}" />
-                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Sort by" />
-                                    <DockPanel>
-                                        <Button
-                                            Margin="6,0,0,0"
-                                            AutomationProperties.Name="{Binding SortDirectionText}"
-                                            Command="{Binding ToggleSortDirectionCommand}"
-                                            DockPanel.Dock="Right"
-                                            ToolTip="{Binding SortDirectionText}">
-                                            <Button.Style>
-                                                <Style BasedOn="{StaticResource Button.Icon}" TargetType="{x:Type Button}">
-                                                    <Setter Property="Content">
-                                                        <Setter.Value>
-                                                            <materialDesign:PackIcon Width="16" Height="16" Kind="SortDescending" />
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding SortDescending}" Value="False">
-                                                            <Setter Property="Content">
-                                                                <Setter.Value>
-                                                                    <materialDesign:PackIcon Width="16" Height="16" Kind="SortAscending" />
-                                                                </Setter.Value>
-                                                            </Setter>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
-                                        <ComboBox
-                                            AutomationProperties.Name="Sort by"
-                                            DisplayMemberPath="Text"
-                                            ItemsSource="{Binding SortColumns}"
-                                            SelectedValue="{Binding SortColumn}"
-                                            SelectedValuePath="Value"
-                                            Style="{StaticResource Input.Combo}" />
-                                    </DockPanel>
-                                    <Button
-                                        Margin="0,14,0,0"
-                                        HorizontalAlignment="Left"
-                                        Padding="8,0"
-                                        Command="{Binding ClearFiltersCommand}"
-                                        Content="Clear filters and search"
-                                        Style="{StaticResource Button.Plain}" />
-                                </StackPanel>
-                            </Border>
-                        </Popup>
-                    </Grid>
-                    <TextBox
-                        x:Name="SearchBox"
-                        AutomationProperties.Name="Search issues"
-                        Style="{StaticResource Input.Text}"
-                        Tag="Search issues (Ctrl+F)"
-                        Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=200}" />
-                </DockPanel>
+                <!--  The list and the issue: one above the other, side by side, or one at a time (see ArrangeParts)  -->
+                <Grid x:Name="Parts" Margin="10,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="ListRow" Height="*" />
+                        <RowDefinition x:Name="SplitterRow" Height="Auto" />
+                        <RowDefinition x:Name="EditorRow" Height="0" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="ListColumn" Width="*" />
+                        <ColumnDefinition x:Name="SplitterColumn" Width="Auto" />
+                        <ColumnDefinition x:Name="EditorColumn" Width="0" />
+                    </Grid.ColumnDefinitions>
 
-                <!--  Scope + count  -->
-                <StackPanel Grid.Row="1">
-                    <DockPanel Margin="12,0,12,4">
-                        <TextBlock
-                            Margin="8,0,0,0"
-                            VerticalAlignment="Center"
-                            DockPanel.Dock="Right"
-                            Style="{StaticResource Type.Caption}"
-                            Text="{Binding CountText}" />
-                        <Border HorizontalAlignment="Left" Style="{StaticResource Segmented}">
-                            <StackPanel AutomationProperties.Name="Show issues" Orientation="Horizontal">
-                                <RadioButton Content="Active" GroupName="Scope" IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=active}" Style="{StaticResource Segment}" ToolTip="Open and in progress" />
-                                <RadioButton Content="Resolved" GroupName="Scope" IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=resolved}" Style="{StaticResource Segment}" />
-                                <RadioButton Content="Closed" GroupName="Scope" IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=closed}" Style="{StaticResource Segment}" />
-                                <RadioButton Content="All" GroupName="Scope" IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=all}" Style="{StaticResource Segment}" />
-                            </StackPanel>
-                        </Border>
-                    </DockPanel>
+                    <!--  ============ List ============  -->
+                    <Grid x:Name="ListPart" SizeChanged="ListPart_SizeChanged">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
 
-                    <!--  A new issue that was started and put aside  -->
-                    <Border
-                        Margin="12,4,12,6"
-                        Padding="10,2,4,2"
-                        Background="{DynamicResource Status.Info.Subtle}"
-                        CornerRadius="{StaticResource Radius.Control}"
-                        Visibility="{Binding HasNewDraft, Converter={StaticResource BoolToVis}}">
-                        <DockPanel>
-                            <Button
-                                AutomationProperties.Name="Discard the unfinished issue"
-                                Command="{Binding DiscardDraftCommand}"
-                                DockPanel.Dock="Right"
-                                Style="{StaticResource Button.Icon}"
-                                ToolTip="Discard the unfinished issue">
-                                <materialDesign:PackIcon Width="16" Height="16" Kind="TrashCanOutline" />
-                            </Button>
-                            <Button
-                                Padding="8,0"
-                                Command="{Binding ContinueDraftCommand}"
-                                Content="Continue"
-                                DockPanel.Dock="Right"
-                                Style="{StaticResource Button.Plain}"
-                                ToolTip="Open the form again with everything you typed" />
-                            <TextBlock
-                                VerticalAlignment="Center"
-                                Style="{StaticResource Type.Secondary}"
-                                Foreground="{DynamicResource Text.Primary}"
-                                Text="{Binding NewDraftText}"
-                                TextTrimming="CharacterEllipsis"
-                                ToolTip="{Binding NewDraftText}" />
-                        </DockPanel>
-                    </Border>
-                </StackPanel>
+                        <Grid Margin="0,10,0,8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition x:Name="ScopeColumn" Width="0" />
+                            </Grid.ColumnDefinitions>
 
-                <!--  List  -->
-                <Grid Grid.Row="2">
-                    <ListBox
-                        x:Name="IssueList"
-                        AutomationProperties.Name="Issues"
-                        ItemTemplate="{StaticResource IssueRow}"
-                        ItemsSource="{Binding Rows}"
-                        KeyDown="IssueList_KeyDown"
-                        MouseDoubleClick="IssueList_MouseDoubleClick"
-                        SelectedItem="{Binding Selected}"
-                        Style="{StaticResource MasterList}"
-                        VirtualizingPanel.IsVirtualizing="True"
-                        Visibility="{Binding HasRows, Converter={StaticResource BoolToVis}}" />
-                    <StackPanel Style="{StaticResource PaneMessage}" Visibility="{Binding ShowNoIssues, Converter={StaticResource BoolToVis}}">
-                        <materialDesign:PackIcon Kind="CommentTextMultipleOutline" Style="{StaticResource PaneMessageIcon}" />
-                        <TextBlock Style="{StaticResource PaneMessageTitle}" Text="No issues yet" />
-                        <TextBlock Style="{StaticResource PaneMessageText}" Text="Open a view, then use Add to mark something for review." />
-                    </StackPanel>
-                    <StackPanel Style="{StaticResource PaneMessage}" Visibility="{Binding ShowNoMatches, Converter={StaticResource BoolToVis}}">
-                        <materialDesign:PackIcon Kind="FilterVariantRemove" Style="{StaticResource PaneMessageIcon}" />
-                        <TextBlock Style="{StaticResource PaneMessageTitle}" Text="No matching issues" />
-                        <TextBlock Style="{StaticResource PaneMessageText}" Text="Nothing matches the search, status and filters." />
-                        <Button
-                            Margin="0,12,0,0"
-                            HorizontalAlignment="Center"
-                            Command="{Binding ClearFiltersCommand}"
-                            Content="Clear filters and search"
-                            Style="{StaticResource Button.Secondary}" />
-                    </StackPanel>
-                </Grid>
-
-                <GridSplitter
-                    x:Name="EditorSplitter"
-                    Grid.Row="3"
-                    Height="6"
-                    HorizontalAlignment="Stretch"
-                    Background="Transparent"
-                    BorderBrush="{DynamicResource Separator}"
-                    BorderThickness="0,1,0,0"
-                    Cursor="SizeNS"
-                    Focusable="False"
-                    ResizeBehavior="PreviousAndNext"
-                    Visibility="{Binding HasEditor, Converter={StaticResource BoolToVis}}" />
-
-                <!--  ============ Selected / new issue ============  -->
-                <ScrollViewer
-                    Grid.Row="4"
-                    HorizontalScrollBarVisibility="Disabled"
-                    VerticalScrollBarVisibility="Auto"
-                    Visibility="{Binding HasEditor, Converter={StaticResource BoolToVis}}">
-                    <StackPanel x:Name="EditorPanel" Margin="16,8,16,16" DataContext="{Binding Editor}">
-                        <!--  Heading: status, open view, close  -->
-                        <DockPanel>
-                            <Button
-                                AutomationProperties.Name="Close"
-                                Command="{Binding DataContext.CloseEditorCommand, ElementName=IssuePanel}"
-                                DockPanel.Dock="Right"
-                                Style="{StaticResource Button.Icon}"
-                                ToolTip="Close"
-                                Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}">
-                                <materialDesign:PackIcon Width="16" Height="16" Kind="Close" />
-                            </Button>
-                            <Button
-                                Height="{StaticResource Size.ControlSmall}"
-                                Margin="0,0,4,0"
-                                Padding="8,0"
-                                Command="{Binding OpenViewCommand}"
-                                DockPanel.Dock="Right"
-                                Style="{StaticResource Button.Plain}"
-                                ToolTip="Open the view as it was when the issue was added (also: double-click the issue)"
-                                Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}">
-                                <StackPanel Orientation="Horizontal">
-                                    <materialDesign:PackIcon Kind="OpenInNew" Style="{StaticResource ButtonIconLabel}" />
-                                    <TextBlock Text="Open view" />
-                                </StackPanel>
-                            </Button>
-                            <materialDesign:PackIcon
-                                Margin="0,0,8,0"
-                                VerticalAlignment="Center"
-                                Style="{StaticResource IssueStatusIcon}"
-                                Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}" />
-                            <TextBlock
-                                VerticalAlignment="Center"
-                                Style="{StaticResource Type.Section}"
-                                Text="{Binding Heading}" />
-                        </DockPanel>
-
-                        <!--  Banner: conflict, error or notice  -->
-                        <Border
-                            Margin="0,10,0,0"
-                            Padding="10,8"
-                            CornerRadius="{StaticResource Radius.Control}"
-                            Visibility="{Binding Banner, Converter={StaticResource NotEmptyToVis}}">
-                            <Border.Style>
-                                <Style TargetType="{x:Type Border}">
-                                    <Setter Property="Background" Value="{DynamicResource Status.Info.Subtle}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding BannerIsError}" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource Status.Warning.Subtle}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource Type.Secondary}"
-                                    Foreground="{DynamicResource Text.Primary}"
-                                    Text="{Binding Banner}"
-                                    TextWrapping="Wrap" />
+                            <!--  Search, filters, add  -->
+                            <DockPanel>
                                 <Button
-                                    Margin="0,8,0,0"
-                                    HorizontalAlignment="Left"
-                                    Command="{Binding ReloadCommand}"
-                                    Content="Reload"
-                                    Style="{StaticResource Button.Secondary}"
-                                    Visibility="{Binding HasConflict, Converter={StaticResource BoolToVis}}" />
-                            </StackPanel>
-                        </Border>
-                        <StackPanel
-                            Margin="0,10,0,0"
-                            Orientation="Horizontal"
-                            Visibility="{Binding TargetText, Converter={StaticResource NotEmptyToVis}}">
-                            <materialDesign:PackIcon
-                                Width="14"
-                                Height="14"
-                                Margin="0,0,6,0"
-                                VerticalAlignment="Center"
-                                Foreground="{DynamicResource Status.Warning}"
-                                Kind="AlertOutline" />
-                            <TextBlock Style="{StaticResource Type.Secondary}" Text="{Binding TargetText}" />
-                        </StackPanel>
-
-                        <!--  Fields  -->
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="Title" />
-                        <TextBox
-                            x:Name="TitleBox"
-                            AutomationProperties.Name="Title"
-                            Style="{StaticResource Input.Text}"
-                            Tag="What needs attention?"
-                            Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" />
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="Details" />
-                        <TextBox
-                            AutomationProperties.Name="Details"
-                            MaxHeight="160"
-                            Style="{StaticResource Input.MultiLine}"
-                            Tag="Optional"
-                            Text="{Binding Body, UpdateSourceTrigger=PropertyChanged}"
-                            VerticalScrollBarVisibility="Auto" />
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="Priority" />
-                        <Border HorizontalAlignment="Left" Style="{StaticResource Segmented}">
-                            <StackPanel AutomationProperties.Name="Priority" Orientation="Horizontal">
-                                <RadioButton Content="Low" IsChecked="{Binding IsLow}" Style="{StaticResource Segment}" />
-                                <RadioButton Content="Normal" IsChecked="{Binding IsNormal}" Style="{StaticResource Segment}" />
-                                <RadioButton Content="High" IsChecked="{Binding IsHigh}" Style="{StaticResource Segment}" />
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="Assignee" />
-                        <DockPanel>
-                            <Grid Margin="6,0,0,0" DockPanel.Dock="Right">
-                                <ToggleButton
-                                    x:Name="PeopleButton"
-                                    Width="{StaticResource Size.Control}"
-                                    Height="{StaticResource Size.Control}"
-                                    AutomationProperties.Name="Pick a person"
-                                    IsHitTestVisible="{Binding IsOpen, ElementName=PeoplePopup, Converter={StaticResource Not}}"
-                                    Style="{StaticResource Button.Icon}"
-                                    ToolTip="Pick someone who has worked on this project's issues">
-                                    <materialDesign:PackIcon Width="16" Height="16" Kind="AccountSearchOutline" />
-                                </ToggleButton>
-                                <Popup
-                                    x:Name="PeoplePopup"
-                                    AllowsTransparency="True"
-                                    IsOpen="{Binding IsChecked, ElementName=PeopleButton}"
-                                    Placement="Bottom"
-                                    PlacementTarget="{Binding ElementName=PeopleButton}"
-                                    PopupAnimation="Fade"
-                                    StaysOpen="False"
-                                    VerticalOffset="4">
-                                    <Border
-                                        Width="200"
-                                        Margin="0,0,14,14"
-                                        Padding="4"
-                                        Style="{StaticResource PopupSurface}">
-                                        <ListBox
-                                            x:Name="PeopleList"
-                                            MaxHeight="220"
-                                            AutomationProperties.Name="People"
-                                            ItemsSource="{Binding DataContext.People, ElementName=IssuePanel}"
-                                            PreviewMouseLeftButtonUp="PeopleList_Pick"
-                                            Style="{StaticResource MasterList}" />
-                                    </Border>
-                                </Popup>
-                            </Grid>
-                            <TextBox
-                                AutomationProperties.Name="Assignee"
-                                Style="{StaticResource Input.Text}"
-                                Tag="Unassigned (Windows user name)"
-                                Text="{Binding Assignee, UpdateSourceTrigger=PropertyChanged}" />
-                        </DockPanel>
-
-                        <!--  Save / undo (only with unsaved changes)  -->
-                        <StackPanel
-                            Margin="0,14,0,0"
-                            HorizontalAlignment="Right"
-                            Orientation="Horizontal"
-                            Visibility="{Binding ShowSaveBar, Converter={StaticResource BoolToVis}}">
-                            <Button
-                                Margin="0,0,8,0"
-                                Command="{Binding RevertCommand}"
-                                Content="{Binding RevertText}"
-                                Style="{StaticResource Button.Secondary}" />
-                            <Button
-                                Command="{Binding SaveCommand}"
-                                Content="{Binding SaveText}"
-                                IsDefault="True"
-                                Style="{StaticResource Button.Primary}" />
-                        </StackPanel>
-
-                        <!--  Existing issue: status, history, comments  -->
-                        <StackPanel Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}">
-                            <TextBlock Style="{StaticResource FieldLabel}" Text="Status" />
-                            <ItemsControl ItemsSource="{Binding StatusActions}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type vm:StatusActionViewModel}">
-                                        <Button
-                                            Margin="0,0,8,6"
-                                            Command="{Binding Command}"
-                                            CommandParameter="{Binding Status}"
-                                            Content="{Binding Text}"
-                                            Style="{StaticResource Button.Secondary}" />
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBlock
-                                Style="{StaticResource Type.Caption}"
-                                Text="{Binding CloseHint}"
-                                TextWrapping="Wrap"
-                                Visibility="{Binding CloseHint, Converter={StaticResource NotEmptyToVis}}" />
-
-                            <StackPanel Margin="0,12,0,0">
-                                <TextBlock
-                                    Style="{StaticResource Type.Caption}"
-                                    Text="{Binding CreatedText}"
-                                    ToolTip="{Binding CreatedExact}" />
-                                <TextBlock
-                                    Style="{StaticResource Type.Caption}"
-                                    Text="{Binding ResolvedText}"
-                                    Visibility="{Binding ResolvedText, Converter={StaticResource NotEmptyToVis}}" />
-                                <TextBlock
-                                    Margin="0,2,0,0"
-                                    Style="{StaticResource Type.Caption}"
-                                    Text="{Binding ArchivedText}"
-                                    TextWrapping="Wrap"
-                                    Visibility="{Binding ArchivedText, Converter={StaticResource NotEmptyToVis}}" />
-                                <StackPanel Margin="0,4,0,0" Orientation="Horizontal">
-                                    <materialDesign:PackIcon
-                                        Width="12"
-                                        Height="12"
-                                        Margin="0,0,4,0"
-                                        VerticalAlignment="Center"
-                                        Foreground="{DynamicResource Text.Tertiary}"
-                                        Kind="EyeOutline" />
-                                    <TextBlock Style="{StaticResource Type.Caption}" Text="{Binding ViewText}" />
-                                </StackPanel>
-                                <StackPanel
-                                    Margin="0,2,0,0"
-                                    Orientation="Horizontal"
-                                    Visibility="{Binding OtherModelText, Converter={StaticResource NotEmptyToVis}}">
-                                    <materialDesign:PackIcon
-                                        Width="12"
-                                        Height="12"
-                                        Margin="0,0,4,0"
-                                        VerticalAlignment="Center"
-                                        Foreground="{DynamicResource Text.Tertiary}"
-                                        Kind="FileOutline" />
-                                    <TextBlock Style="{StaticResource Type.Caption}" Text="{Binding OtherModelText}" />
-                                </StackPanel>
-                                <StackPanel
-                                    Margin="0,2,0,0"
-                                    Orientation="Horizontal"
-                                    Visibility="{Binding ElementText, Converter={StaticResource NotEmptyToVis}}">
-                                    <materialDesign:PackIcon
-                                        Width="12"
-                                        Height="12"
-                                        Margin="0,0,4,0"
-                                        VerticalAlignment="Center"
-                                        Foreground="{DynamicResource Text.Tertiary}"
-                                        Kind="CubeOutline" />
-                                    <TextBlock Style="{StaticResource Type.Caption}" Text="{Binding ElementText}" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <TextBlock Margin="0,18,0,6" Style="{StaticResource Type.Label}" Text="Comments" />
-                            <ItemsControl ItemsSource="{Binding Comments}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type vm:CommentViewModel}">
-                                        <StackPanel Margin="0,0,0,10">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock FontWeight="SemiBold" Text="{Binding Author}" />
-                                                <TextBlock
-                                                    Margin="6,1,0,0"
-                                                    Style="{StaticResource Type.Caption}"
-                                                    Text="{Binding When}"
-                                                    ToolTip="{Binding Exact}" />
+                                    x:Name="AddButton"
+                                    Margin="6,0,0,0"
+                                    Padding="10,0"
+                                    AutomationProperties.Name="Add issue"
+                                    Command="{Binding AddIssueCommand}"
+                                    DockPanel.Dock="Right"
+                                    Style="{StaticResource Button.Primary}"
+                                    ToolTip="Add an issue in the active view: select an element first, or click the spot">
+                                    <StackPanel Orientation="Horizontal">
+                                        <materialDesign:PackIcon Kind="Plus" Style="{StaticResource ButtonIconLabel}" />
+                                        <TextBlock Text="Add" />
+                                    </StackPanel>
+                                </Button>
+                                <Grid Margin="4,0,0,0" DockPanel.Dock="Right">
+                                    <ToggleButton
+                                        x:Name="FiltersButton"
+                                        Width="{StaticResource Size.Control}"
+                                        Height="{StaticResource Size.Control}"
+                                        AutomationProperties.Name="Filters and sort"
+                                        IsHitTestVisible="{Binding IsOpen, ElementName=FiltersPopup, Converter={StaticResource Not}}"
+                                        ToolTip="Filter by priority and people, and sort">
+                                        <ToggleButton.Style>
+                                            <Style BasedOn="{StaticResource Button.Icon}" TargetType="{x:Type ToggleButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasActiveFilters}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource Accent.Subtle}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Accent.Text}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ToggleButton.Style>
+                                        <materialDesign:PackIcon
+                                            Width="18"
+                                            Height="18"
+                                            Kind="FilterVariant" />
+                                    </ToggleButton>
+                                    <Popup
+                                        x:Name="FiltersPopup"
+                                        AllowsTransparency="True"
+                                        IsOpen="{Binding IsChecked, ElementName=FiltersButton}"
+                                        Placement="Bottom"
+                                        PlacementTarget="{Binding ElementName=FiltersButton}"
+                                        PopupAnimation="Fade"
+                                        StaysOpen="False"
+                                        VerticalOffset="4">
+                                        <Border
+                                            Width="260"
+                                            Margin="0,0,14,14"
+                                            Padding="16,12,16,16"
+                                            Style="{StaticResource PopupSurface}">
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource Type.Label}" Text="Priority" />
+                                                <StackPanel Margin="0,4,0,0" Orientation="Horizontal">
+                                                    <CheckBox
+                                                        Margin="0,0,14,0"
+                                                        Content="High"
+                                                        IsChecked="{Binding PriorityHigh}"
+                                                        Style="{StaticResource Input.Check}" />
+                                                    <CheckBox
+                                                        Margin="0,0,14,0"
+                                                        Content="Normal"
+                                                        IsChecked="{Binding PriorityNormal}"
+                                                        Style="{StaticResource Input.Check}" />
+                                                    <CheckBox
+                                                        Content="Low"
+                                                        IsChecked="{Binding PriorityLow}"
+                                                        Style="{StaticResource Input.Check}" />
+                                                </StackPanel>
+                                                <TextBlock Style="{StaticResource FieldLabel}" Text="Author" />
+                                                <ComboBox
+                                                    AutomationProperties.Name="Author"
+                                                    DisplayMemberPath="Text"
+                                                    ItemsSource="{Binding PeopleChoices}"
+                                                    SelectedValue="{Binding Author}"
+                                                    SelectedValuePath="Value"
+                                                    Style="{StaticResource Input.Combo}" />
+                                                <TextBlock Style="{StaticResource FieldLabel}" Text="Assignee" />
+                                                <ComboBox
+                                                    AutomationProperties.Name="Assignee"
+                                                    DisplayMemberPath="Text"
+                                                    ItemsSource="{Binding PeopleChoices}"
+                                                    SelectedValue="{Binding AssigneeFilter}"
+                                                    SelectedValuePath="Value"
+                                                    Style="{StaticResource Input.Combo}" />
+                                                <TextBlock Style="{StaticResource FieldLabel}" Text="Sort by" />
+                                                <DockPanel>
+                                                    <Button
+                                                        Width="{StaticResource Size.Control}"
+                                                        Height="{StaticResource Size.Control}"
+                                                        Margin="6,0,0,0"
+                                                        AutomationProperties.Name="{Binding SortDirectionText}"
+                                                        Command="{Binding ToggleSortDirectionCommand}"
+                                                        DockPanel.Dock="Right"
+                                                        Style="{StaticResource Button.Icon}"
+                                                        ToolTip="{Binding SortDirectionText}">
+                                                        <materialDesign:PackIcon Width="16" Height="16">
+                                                            <materialDesign:PackIcon.Style>
+                                                                <Style TargetType="{x:Type materialDesign:PackIcon}">
+                                                                    <Setter Property="Kind" Value="SortDescending" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding SortDescending}" Value="False">
+                                                                            <Setter Property="Kind" Value="SortAscending" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </materialDesign:PackIcon.Style>
+                                                        </materialDesign:PackIcon>
+                                                    </Button>
+                                                    <ComboBox
+                                                        AutomationProperties.Name="Sort by"
+                                                        DisplayMemberPath="Text"
+                                                        ItemsSource="{Binding SortColumns}"
+                                                        SelectedValue="{Binding SortColumn}"
+                                                        SelectedValuePath="Value"
+                                                        Style="{StaticResource Input.Combo}" />
+                                                </DockPanel>
+                                                <Button
+                                                    Margin="-8,12,0,0"
+                                                    HorizontalAlignment="Left"
+                                                    Command="{Binding ClearFiltersCommand}"
+                                                    Content="Clear filters and search"
+                                                    Style="{StaticResource Button.Plain}" />
                                             </StackPanel>
-                                            <TextBlock
-                                                Margin="0,2,0,0"
-                                                Text="{Binding Text}"
-                                                TextWrapping="Wrap" />
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBox
-                                x:Name="CommentBox"
-                                AutomationProperties.Name="New comment"
-                                MinHeight="48"
-                                MaxHeight="120"
-                                Style="{StaticResource Input.MultiLine}"
-                                Tag="Add a comment"
-                                Text="{Binding NewComment, UpdateSourceTrigger=PropertyChanged}"
-                                VerticalScrollBarVisibility="Auto" />
-                            <Button
+                                        </Border>
+                                    </Popup>
+                                </Grid>
+                                <TextBox
+                                    x:Name="SearchBox"
+                                    AutomationProperties.Name="Search issues"
+                                    Style="{StaticResource Input.Text}"
+                                    Tag="Search issues"
+                                    Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=200}"
+                                    ToolTip="Searches titles, details, people, views and comments (Ctrl+F)" />
+                            </DockPanel>
+
+                            <!--  Scope: which statuses the list shows  -->
+                            <Border
+                                x:Name="ScopeBar"
+                                Grid.Row="1"
+                                Grid.ColumnSpan="2"
                                 Margin="0,8,0,0"
-                                HorizontalAlignment="Right"
-                                Command="{Binding AddCommentCommand}"
-                                Content="Comment"
-                                Style="{StaticResource Button.Secondary}" />
+                                VerticalAlignment="Center"
+                                Style="{StaticResource Segmented}">
+                                <Grid AutomationProperties.Name="Show issues" KeyboardNavigation.DirectionalNavigation="Cycle" KeyboardNavigation.TabNavigation="Once">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="100*" />
+                                        <ColumnDefinition Width="122*" />
+                                        <ColumnDefinition Width="104*" />
+                                        <ColumnDefinition Width="78*" />
+                                    </Grid.ColumnDefinitions>
+                                    <RadioButton
+                                        AutomationProperties.Name="Active"
+                                        IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=active}"
+                                        Style="{StaticResource ScopeSegment}"
+                                        ToolTip="Open and in progress">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Active" />
+                                            <TextBlock
+                                                x:Name="ActiveCountText"
+                                                Style="{StaticResource ScopeCount}"
+                                                Text="{Binding ActiveCount}" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <RadioButton
+                                        Grid.Column="1"
+                                        AutomationProperties.Name="Resolved"
+                                        IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=resolved}"
+                                        Style="{StaticResource ScopeSegment}"
+                                        ToolTip="Fixed, waiting for the author's check">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Resolved" />
+                                            <TextBlock
+                                                x:Name="ResolvedCountText"
+                                                Style="{StaticResource ScopeCount}"
+                                                Text="{Binding ResolvedCount}" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <RadioButton
+                                        Grid.Column="2"
+                                        AutomationProperties.Name="Closed"
+                                        IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=closed}"
+                                        Style="{StaticResource ScopeSegment}"
+                                        ToolTip="Checked and closed by their authors">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Closed" />
+                                            <TextBlock
+                                                x:Name="ClosedCountText"
+                                                Style="{StaticResource ScopeCount}"
+                                                Text="{Binding ClosedCount}" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <RadioButton
+                                        Grid.Column="3"
+                                        AutomationProperties.Name="All"
+                                        IsChecked="{Binding Scope, Converter={StaticResource Equals}, ConverterParameter=all}"
+                                        Style="{StaticResource ScopeSegment}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="All" />
+                                            <TextBlock
+                                                x:Name="AllCountText"
+                                                Style="{StaticResource ScopeCount}"
+                                                Text="{Binding AllCount}" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <StackPanel Grid.Row="1">
+                            <!--  Filters set in the popover, in words: nobody has to wonder where an issue went  -->
+                            <DockPanel Margin="4,0,0,4" Visibility="{Binding HasActiveFilters, Converter={StaticResource BoolToVis}}">
+                                <Button
+                                    Height="24"
+                                    Command="{Binding ClearFiltersCommand}"
+                                    Content="Clear"
+                                    DockPanel.Dock="Right"
+                                    FontSize="{StaticResource FontSize.Secondary}"
+                                    Style="{StaticResource Button.Plain}" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource Type.Secondary}"
+                                    Text="{Binding FilterSummary, StringFormat=Only {0}}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="NoWrap"
+                                    ToolTip="{Binding FilterSummary}" />
+                            </DockPanel>
+
+                            <!--  A new issue that was started and put aside  -->
+                            <Border
+                                Margin="0,0,0,8"
+                                Padding="10,2,4,2"
+                                Background="{DynamicResource Status.Info.Subtle}"
+                                CornerRadius="{StaticResource Radius.Control}"
+                                Visibility="{Binding HasNewDraft, Converter={StaticResource BoolToVis}}">
+                                <DockPanel>
+                                    <Button
+                                        AutomationProperties.Name="Discard the unfinished issue"
+                                        Command="{Binding DiscardDraftCommand}"
+                                        DockPanel.Dock="Right"
+                                        Style="{StaticResource Button.Icon}"
+                                        ToolTip="Discard the unfinished issue (Undo brings it back)">
+                                        <materialDesign:PackIcon
+                                            Width="16"
+                                            Height="16"
+                                            Kind="TrashCanOutline" />
+                                    </Button>
+                                    <Button
+                                        Height="28"
+                                        Command="{Binding ContinueDraftCommand}"
+                                        Content="Continue"
+                                        DockPanel.Dock="Right"
+                                        Style="{StaticResource Button.Plain}"
+                                        ToolTip="Open the form again with everything you typed" />
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource Type.Secondary}"
+                                        Foreground="{DynamicResource Text.Primary}"
+                                        Text="{Binding NewDraftText}"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="NoWrap"
+                                        ToolTip="{Binding NewDraftText}" />
+                                </DockPanel>
+                            </Border>
                         </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
 
-                <!--  Feedback: what just happened  -->
-                <DockPanel
-                    Grid.Row="5"
-                    Margin="16,4,12,4"
-                    AutomationProperties.LiveSetting="Polite"
-                    Visibility="{Binding Feedback, Converter={StaticResource NotEmptyToVis}}">
-                    <materialDesign:PackIcon
-                        Width="14"
-                        Height="14"
-                        Margin="0,0,6,0"
-                        VerticalAlignment="Top"
-                        Foreground="{DynamicResource Text.Secondary}"
-                        Kind="InformationOutline" />
-                    <TextBlock
-                        Style="{StaticResource Type.Secondary}"
-                        Text="{Binding Feedback}"
-                        TextWrapping="Wrap" />
-                </DockPanel>
+                        <Border Grid.Row="2" Style="{StaticResource Surface}">
+                            <Grid>
+                                <ListBox
+                                    x:Name="IssueList"
+                                    AutomationProperties.Name="Issues"
+                                    ItemTemplate="{StaticResource IssueRow}"
+                                    ItemsSource="{Binding Rows}"
+                                    KeyDown="IssueList_KeyDown"
+                                    MouseDoubleClick="IssueList_MouseDoubleClick"
+                                    SelectedItem="{Binding Selected}"
+                                    Style="{StaticResource MasterList}"
+                                    VirtualizingPanel.IsVirtualizing="True"
+                                    Visibility="{Binding HasRows, Converter={StaticResource BoolToVis}}" />
+                                <ScrollViewer Style="{StaticResource PageScroll}" Padding="0" Visibility="{Binding ShowNoIssues, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Style="{StaticResource PaneMessage}">
+                                        <materialDesign:PackIcon Kind="NoteTextOutline" Style="{StaticResource EmptyGlyph}" />
+                                        <TextBlock Style="{StaticResource PaneMessageTitle}" Text="No issues yet" />
+                                        <TextBlock Style="{StaticResource PaneMessageText}" Text="Open a view, then use Add to mark something for review." />
+                                    </StackPanel>
+                                </ScrollViewer>
+                                <ScrollViewer Style="{StaticResource PageScroll}" Padding="0" Visibility="{Binding ShowNoMatches, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Style="{StaticResource PaneMessage}">
+                                        <materialDesign:PackIcon Kind="FilterVariantRemove" Style="{StaticResource EmptyGlyph}" />
+                                        <TextBlock Style="{StaticResource PaneMessageTitle}" Text="No matching issues" />
+                                        <TextBlock Style="{StaticResource PaneMessageText}" Text="Nothing matches the search, status and filters." />
+                                        <Button
+                                            Margin="0,12,0,0"
+                                            HorizontalAlignment="Center"
+                                            Command="{Binding ClearFiltersCommand}"
+                                            Content="Clear filters and search"
+                                            Style="{StaticResource Button.Secondary}" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </Grid>
 
-                <!--  Folder  -->
-                <Border
-                    Grid.Row="6"
-                    Padding="16,6,10,6"
-                    BorderBrush="{DynamicResource Separator}"
-                    BorderThickness="0,1,0,0">
-                    <StackPanel>
-                        <!--  Issues of other models that share the folder: hidden unless asked for  -->
-                        <DockPanel Margin="0,0,0,6" Visibility="{Binding Session.OtherModelsText, Converter={StaticResource NotEmptyToVis}}">
-                            <Button
-                                Padding="8,0"
-                                Command="{Binding ToggleOtherModelsCommand}"
-                                DockPanel.Dock="Right">
-                                <Button.Style>
-                                    <Style BasedOn="{StaticResource Button.Plain}" TargetType="{x:Type Button}">
-                                        <Setter Property="Content" Value="Show" />
-                                        <Setter Property="ToolTip" Value="List those issues too and show their markers (for example after saving the model under a new name)" />
+                    <GridSplitter
+                        x:Name="PartsSplitter"
+                        AutomationProperties.Name="Move the border between the list and the issue"
+                        DragCompleted="PartsSplitter_DragCompleted"
+                        Focusable="False"
+                        ResizeBehavior="PreviousAndNext"
+                        ToolTip="Drag to give the list or the issue more room"
+                        ToolTipService.InitialShowDelay="1000" />
+
+                    <!--  ============ Side by side with no issue open ============  -->
+                    <Border x:Name="NoIssueOpen" Style="{StaticResource Surface}">
+                        <StackPanel Style="{StaticResource PaneMessage}">
+                            <materialDesign:PackIcon Kind="CursorDefaultClickOutline" Style="{StaticResource EmptyGlyph}" />
+                            <TextBlock Style="{StaticResource PaneMessageTitle}" Text="No issue open" />
+                            <TextBlock Style="{StaticResource PaneMessageText}" Text="Click an issue in the list, or its marker in a view." />
+                        </StackPanel>
+                    </Border>
+
+                    <!--  ============ Selected / new issue ============  -->
+                    <Border
+                        x:Name="EditorPart"
+                        local:Motion.Reveal="True"
+                        SizeChanged="EditorPart_SizeChanged"
+                        DataContext="{Binding Editor}"
+                        Style="{StaticResource Surface}"
+                        Visibility="{Binding DataContext.HasEditor, ElementName=IssuePanel, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <!--  Which issue, its status, and what can be done with it as a whole  -->
+                            <DockPanel
+                                MinHeight="40"
+                                Margin="10,4,6,0"
+                                DockPanel.Dock="Top">
+                                <Button
+                                    x:Name="BackButton"
+                                    Margin="-4,0,4,0"
+                                    AutomationProperties.Name="Back to the list"
+                                    Command="{Binding DataContext.CloseEditorCommand, ElementName=IssuePanel}"
+                                    DockPanel.Dock="Left"
+                                    Style="{StaticResource Button.Icon}"
+                                    ToolTip="Back to the list (Esc)">
+                                    <materialDesign:PackIcon
+                                        Width="18"
+                                        Height="18"
+                                        Kind="ArrowLeft" />
+                                </Button>
+                                <Button
+                                    x:Name="CloseButton"
+                                    AutomationProperties.Name="Close"
+                                    Command="{Binding DataContext.CloseEditorCommand, ElementName=IssuePanel}"
+                                    DockPanel.Dock="Right"
+                                    Style="{StaticResource Button.Icon}"
+                                    ToolTip="Close (Esc)">
+                                    <materialDesign:PackIcon
+                                        Width="16"
+                                        Height="16"
+                                        Kind="Close" />
+                                </Button>
+                                <Button
+                                    AutomationProperties.Name="Edit"
+                                    Click="Edit_Click"
+                                    Command="{Binding EditCommand}"
+                                    DockPanel.Dock="Right"
+                                    Style="{StaticResource Button.Icon}"
+                                    ToolTip="Change the title, details, priority or assignee"
+                                    Visibility="{Binding IsReading, Converter={StaticResource BoolToVis}}">
+                                    <materialDesign:PackIcon
+                                        Width="16"
+                                        Height="16"
+                                        Kind="PencilOutline" />
+                                </Button>
+                                <Button
+                                    Height="{StaticResource Size.ControlSmall}"
+                                    Padding="8,0"
+                                    AutomationProperties.Name="Open view"
+                                    Command="{Binding OpenViewCommand}"
+                                    DockPanel.Dock="Right"
+                                    Style="{StaticResource Button.Plain}"
+                                    ToolTip="Open the view as it was when the issue was added (also: double-click the issue)"
+                                    Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <materialDesign:PackIcon
+                                            Width="16"
+                                            Height="16"
+                                            VerticalAlignment="Center"
+                                            Kind="OpenInNew" />
+                                        <TextBlock
+                                            x:Name="OpenViewText"
+                                            Margin="6,0,0,0"
+                                            Text="Open view" />
+                                    </StackPanel>
+                                </Button>
+                                <Border
+                                    Margin="2,0,8,0"
+                                    VerticalAlignment="Center"
+                                    DockPanel.Dock="Left"
+                                    Style="{StaticResource MarkerDisc}"
+                                    ToolTip="The number on the issue's marker in views">
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Text="{Binding NumberText}" />
+                                </Border>
+                                <materialDesign:PackIcon
+                                    DockPanel.Dock="Left"
+                                    Style="{StaticResource StatusIcon}"
+                                    Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource StatusWord}"
+                                    FontSize="{StaticResource FontSize.Body}"
+                                    Text="{Binding Heading}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+
+                            <!--  What to do next: always in sight, whatever the length of the issue  -->
+                            <Border
+                                x:Name="ActionBar"
+                                Padding="12,8,12,2"
+                                BorderBrush="{DynamicResource Separator}"
+                                BorderThickness="0,1,0,0"
+                                DockPanel.Dock="Bottom">
+                                <Grid>
+                                    <DockPanel LastChildFill="False" Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}">
+                                        <Button
+                                            x:Name="SaveButton"
+                                            Margin="0,0,8,6"
+                                            Command="{Binding SaveCommand}"
+                                            Content="{Binding SaveText}"
+                                            DockPanel.Dock="Left"
+                                            IsDefault="True"
+                                            Style="{StaticResource Button.Primary}"
+                                            ToolTip="Ctrl+Enter" />
+                                        <Button
+                                            x:Name="CancelButton"
+                                            Margin="0,0,8,6"
+                                            Command="{Binding RevertCommand}"
+                                            Content="Cancel"
+                                            DockPanel.Dock="Left"
+                                            Style="{StaticResource Button.Secondary}"
+                                            ToolTip="Leave the issue as it was"
+                                            Visibility="{Binding IsEditingStored, Converter={StaticResource BoolToVis}}" />
+                                        <Button
+                                            x:Name="DiscardButton"
+                                            Margin="0,0,0,6"
+                                            Command="{Binding RevertCommand}"
+                                            Content="Discard"
+                                            DockPanel.Dock="Right"
+                                            Style="{StaticResource Button.Plain.Destructive}"
+                                            ToolTip="Throw this new issue away (Undo brings it back)"
+                                            Visibility="{Binding IsNew, Converter={StaticResource BoolToVis}}" />
+                                    </DockPanel>
+                                    <StackPanel Visibility="{Binding IsReading, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock
+                                            Margin="0,0,0,8"
+                                            Style="{StaticResource Type.Secondary}"
+                                            Text="{Binding CloseHint}"
+                                            TextWrapping="Wrap"
+                                            Visibility="{Binding CloseHint, Converter={StaticResource NotEmptyToVis}}" />
+                                        <ItemsControl
+                                            AutomationProperties.Name="Status"
+                                            Focusable="False"
+                                            ItemsSource="{Binding StatusActions}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type vm:StatusActionViewModel}">
+                                                    <Button
+                                                        x:Name="Action"
+                                                        Margin="0,0,8,6"
+                                                        AutomationProperties.Name="{Binding Text}"
+                                                        Command="{Binding Command}"
+                                                        CommandParameter="{Binding Status}"
+                                                        Style="{StaticResource Button.Secondary}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <materialDesign:PackIcon Kind="{Binding Icon}" Style="{StaticResource ButtonIconLabel}" />
+                                                            <TextBlock Text="{Binding Text}" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPrimary}" Value="True">
+                                                            <Setter TargetName="Action" Property="Style" Value="{StaticResource Button.Primary}" />
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!--  Conflict, error or notice: above the text, never scrolled away  -->
+                            <Border
+                                Margin="12,4,12,4"
+                                Padding="10,8"
+                                CornerRadius="{StaticResource Radius.Control}"
+                                DockPanel.Dock="Top"
+                                Visibility="{Binding Banner, Converter={StaticResource NotEmptyToVis}}">
+                                <Border.Style>
+                                    <Style TargetType="{x:Type Border}">
+                                        <Setter Property="Background" Value="{DynamicResource Status.Info.Subtle}" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Session.ShowOtherModels}" Value="True">
-                                                <Setter Property="Content" Value="Hide" />
-                                                <Setter Property="ToolTip" Value="List only the issues added in this model" />
+                                            <DataTrigger Binding="{Binding BannerIsError}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource Status.Warning.Subtle}" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </Button.Style>
-                            </Button>
-                            <materialDesign:PackIcon
-                                Width="14"
-                                Height="14"
-                                Margin="0,0,6,0"
-                                VerticalAlignment="Center"
-                                Foreground="{DynamicResource Text.Tertiary}"
-                                Kind="FileMultipleOutline" />
-                            <TextBlock
-                                VerticalAlignment="Center"
-                                Style="{StaticResource Type.Caption}"
-                                Text="{Binding Session.OtherModelsText}"
-                                TextWrapping="Wrap" />
+                                </Border.Style>
+                                <DockPanel>
+                                    <materialDesign:PackIcon
+                                        Width="15"
+                                        Height="15"
+                                        Margin="0,1,8,0"
+                                        VerticalAlignment="Top">
+                                        <materialDesign:PackIcon.Style>
+                                            <Style TargetType="{x:Type materialDesign:PackIcon}">
+                                                <Setter Property="Kind" Value="InformationOutline" />
+                                                <Setter Property="Foreground" Value="{DynamicResource Status.Info}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding BannerIsError}" Value="True">
+                                                        <Setter Property="Kind" Value="AlertOutline" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Warning}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </materialDesign:PackIcon.Style>
+                                    </materialDesign:PackIcon>
+                                    <StackPanel>
+                                        <TextBlock
+                                            Style="{StaticResource Type.Secondary}"
+                                            Foreground="{DynamicResource Text.Primary}"
+                                            Text="{Binding Banner}"
+                                            TextWrapping="Wrap" />
+                                        <Button
+                                            Margin="0,8,0,0"
+                                            HorizontalAlignment="Left"
+                                            Command="{Binding ReloadCommand}"
+                                            Content="Reload"
+                                            Style="{StaticResource Button.Secondary}"
+                                            Visibility="{Binding HasConflict, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <ScrollViewer
+                                x:Name="EditorScroll"
+                                Style="{StaticResource PageScroll}"
+                                Padding="0">
+                                <StackPanel Margin="12,2,12,12">
+                                    <!--  Reading: the text first, then who and where  -->
+                                    <StackPanel Visibility="{Binding IsReading, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock
+                                            Style="{StaticResource Type.Section}"
+                                            Text="{Binding TitleText}"
+                                            TextWrapping="Wrap" />
+                                        <WrapPanel Margin="0,4,0,0">
+                                            <Border
+                                                Margin="0,0,8,0"
+                                                Style="{StaticResource Badge.Error}"
+                                                Visibility="{Binding IsHighPriority, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="High priority" />
+                                            </Border>
+                                            <Border
+                                                Margin="0,0,8,0"
+                                                Style="{StaticResource Badge}"
+                                                Visibility="{Binding IsLowPriority, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="Low priority" />
+                                            </Border>
+                                            <TextBlock
+                                                Style="{StaticResource Type.Secondary}"
+                                                Text="{Binding CreatedText}"
+                                                ToolTip="{Binding CreatedExact}" />
+                                        </WrapPanel>
+                                        <TextBlock
+                                            Margin="0,10,0,0"
+                                            LineHeight="19"
+                                            Text="{Binding BodyText}"
+                                            TextWrapping="Wrap"
+                                            Visibility="{Binding BodyText, Converter={StaticResource NotEmptyToVis}}" />
+
+                                        <Border
+                                            Margin="0,14,0,0"
+                                            Padding="0"
+                                            Style="{StaticResource Card}">
+                                            <StackPanel>
+                                                <DockPanel Style="{StaticResource FactRow}">
+                                                    <TextBlock Style="{StaticResource FactLabel}" Text="Assignee" />
+                                                    <TextBlock Text="{Binding AssigneeText}">
+                                                        <TextBlock.Style>
+                                                            <Style BasedOn="{StaticResource FactValue}" TargetType="{x:Type TextBlock}">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsUnassigned}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </DockPanel>
+                                                <StackPanel Visibility="{Binding ResolvedText, Converter={StaticResource NotEmptyToVis}}">
+                                                    <Rectangle Style="{StaticResource Hairline}" />
+                                                    <DockPanel Style="{StaticResource FactRow}">
+                                                        <TextBlock Style="{StaticResource FactLabel}" Text="Resolved by" />
+                                                        <TextBlock
+                                                            Style="{StaticResource FactValue}"
+                                                            Text="{Binding ResolvedText}"
+                                                            ToolTip="{Binding ResolvedExact}" />
+                                                    </DockPanel>
+                                                </StackPanel>
+                                                <StackPanel Visibility="{Binding ViewText, Converter={StaticResource NotEmptyToVis}}">
+                                                    <Rectangle Style="{StaticResource Hairline}" />
+                                                    <DockPanel Style="{StaticResource FactRow}">
+                                                        <TextBlock Style="{StaticResource FactLabel}" Text="View" />
+                                                        <TextBlock
+                                                            Style="{StaticResource FactValue}"
+                                                            Text="{Binding ViewText}"
+                                                            ToolTip="{Binding ViewTypeText}" />
+                                                    </DockPanel>
+                                                </StackPanel>
+                                                <StackPanel Visibility="{Binding ElementText, Converter={StaticResource NotEmptyToVis}}">
+                                                    <Rectangle Style="{StaticResource Hairline}" />
+                                                    <DockPanel Style="{StaticResource FactRow}">
+                                                        <TextBlock Style="{StaticResource FactLabel}" Text="Element" />
+                                                        <TextBlock Style="{StaticResource FactValue}" Text="{Binding ElementText}" />
+                                                    </DockPanel>
+                                                </StackPanel>
+                                                <StackPanel Visibility="{Binding OtherModelText, Converter={StaticResource NotEmptyToVis}}">
+                                                    <Rectangle Style="{StaticResource Hairline}" />
+                                                    <DockPanel Style="{StaticResource FactRow}">
+                                                        <TextBlock Style="{StaticResource FactLabel}" Text="Added in model" />
+                                                        <TextBlock Style="{StaticResource FactValue}" Text="{Binding OtherModelText}" />
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                        <DockPanel Margin="2,8,0,0" Visibility="{Binding TargetText, Converter={StaticResource NotEmptyToVis}}">
+                                            <materialDesign:PackIcon
+                                                Width="14"
+                                                Height="14"
+                                                Margin="0,1,6,0"
+                                                VerticalAlignment="Top"
+                                                Foreground="{DynamicResource Status.Warning}"
+                                                Kind="AlertOutline" />
+                                            <TextBlock
+                                                Style="{StaticResource Type.Secondary}"
+                                                Text="{Binding TargetText}"
+                                                TextWrapping="Wrap" />
+                                        </DockPanel>
+                                        <TextBlock
+                                            Margin="2,8,0,0"
+                                            Style="{StaticResource Type.Secondary}"
+                                            Text="{Binding ArchivedText}"
+                                            TextWrapping="Wrap"
+                                            Visibility="{Binding ArchivedText, Converter={StaticResource NotEmptyToVis}}" />
+                                    </StackPanel>
+
+                                    <!--  Editing: a new issue, or after the pencil  -->
+                                    <StackPanel Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Margin="0,2,0,4" Style="{StaticResource Type.Label}" Text="Title" />
+                                        <TextBox
+                                            x:Name="TitleBox"
+                                            AutomationProperties.Name="Title"
+                                            Style="{StaticResource Input.Text}"
+                                            Tag="What needs attention?"
+                                            Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Details" />
+                                        <TextBox
+                                            MaxHeight="160"
+                                            AutomationProperties.Name="Details"
+                                            Style="{StaticResource Input.MultiLine}"
+                                            Tag="Optional"
+                                            Text="{Binding Body, UpdateSourceTrigger=PropertyChanged}"
+                                            VerticalScrollBarVisibility="Auto" />
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Priority" />
+                                        <Border Style="{StaticResource Segmented}">
+                                            <UniformGrid
+                                                AutomationProperties.Name="Priority"
+                                                KeyboardNavigation.DirectionalNavigation="Cycle"
+                                                KeyboardNavigation.TabNavigation="Once"
+                                                Rows="1">
+                                                <RadioButton
+                                                    Content="Low"
+                                                    IsChecked="{Binding IsLow}"
+                                                    Style="{StaticResource Segment}" />
+                                                <RadioButton
+                                                    Content="Normal"
+                                                    IsChecked="{Binding IsNormal}"
+                                                    Style="{StaticResource Segment}" />
+                                                <RadioButton
+                                                    Content="High"
+                                                    IsChecked="{Binding IsHigh}"
+                                                    Style="{StaticResource Segment}" />
+                                            </UniformGrid>
+                                        </Border>
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Assignee" />
+                                        <DockPanel>
+                                            <Grid Margin="4,0,0,0" DockPanel.Dock="Right">
+                                                <ToggleButton
+                                                    x:Name="PeopleButton"
+                                                    Width="{StaticResource Size.Control}"
+                                                    Height="{StaticResource Size.Control}"
+                                                    AutomationProperties.Name="Pick a person"
+                                                    IsHitTestVisible="{Binding IsOpen, ElementName=PeoplePopup, Converter={StaticResource Not}}"
+                                                    Style="{StaticResource Button.Icon}"
+                                                    ToolTip="Pick someone who has worked on this project's issues">
+                                                    <materialDesign:PackIcon
+                                                        Width="16"
+                                                        Height="16"
+                                                        Kind="AccountSearchOutline" />
+                                                </ToggleButton>
+                                                <Popup
+                                                    x:Name="PeoplePopup"
+                                                    AllowsTransparency="True"
+                                                    IsOpen="{Binding IsChecked, ElementName=PeopleButton}"
+                                                    Placement="Bottom"
+                                                    PlacementTarget="{Binding ElementName=PeopleButton}"
+                                                    PopupAnimation="Fade"
+                                                    StaysOpen="False"
+                                                    VerticalOffset="4">
+                                                    <Border
+                                                        Width="200"
+                                                        Margin="0,0,14,14"
+                                                        Padding="4"
+                                                        Style="{StaticResource PopupSurface}">
+                                                        <ListBox
+                                                            x:Name="PeopleList"
+                                                            MaxHeight="220"
+                                                            AutomationProperties.Name="People"
+                                                            ItemsSource="{Binding DataContext.People, ElementName=IssuePanel}"
+                                                            PreviewMouseLeftButtonUp="PeopleList_Pick"
+                                                            Style="{StaticResource MasterList}" />
+                                                    </Border>
+                                                </Popup>
+                                            </Grid>
+                                            <TextBox
+                                                AutomationProperties.Name="Assignee"
+                                                Style="{StaticResource Input.Text}"
+                                                Tag="Nobody yet (Windows user name)"
+                                                Text="{Binding Assignee, UpdateSourceTrigger=PropertyChanged}" />
+                                        </DockPanel>
+                                    </StackPanel>
+
+                                    <!--  Comments, while reading and editing  -->
+                                    <StackPanel Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}">
+                                        <TextBlock Style="{StaticResource Type.GroupTitle}" Margin="2,16,0,8" Text="Comments" />
+                                        <Border
+                                            Margin="0,0,0,8"
+                                            Padding="0"
+                                            Style="{StaticResource Card}"
+                                            Visibility="{Binding HasComments, Converter={StaticResource BoolToVis}}">
+                                            <ItemsControl Focusable="False" ItemsSource="{Binding Comments}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:CommentViewModel}">
+                                                        <StackPanel>
+                                                            <Rectangle Style="{StaticResource Hairline}" Visibility="{Binding IsFirst, Converter={StaticResource InverseBoolToVis}}" />
+                                                            <StackPanel Margin="14,8,14,10">
+                                                                <WrapPanel>
+                                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Author}" />
+                                                                    <TextBlock
+                                                                        Margin="6,1,0,0"
+                                                                        Style="{StaticResource Type.Secondary}"
+                                                                        Text="{Binding When}"
+                                                                        ToolTip="{Binding Exact}" />
+                                                                </WrapPanel>
+                                                                <TextBlock
+                                                                    Margin="0,2,0,0"
+                                                                    Text="{Binding Text}"
+                                                                    TextWrapping="Wrap" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Border>
+                                        <TextBox
+                                            x:Name="CommentBox"
+                                            MinHeight="32"
+                                            MaxHeight="120"
+                                            AutomationProperties.Name="New comment"
+                                            Style="{StaticResource Input.MultiLine}"
+                                            Tag="Add a comment"
+                                            Text="{Binding NewComment, UpdateSourceTrigger=PropertyChanged}"
+                                            VerticalScrollBarVisibility="Auto" />
+                                        <Button
+                                            Margin="0,8,0,0"
+                                            HorizontalAlignment="Right"
+                                            Command="{Binding AddCommentCommand}"
+                                            Content="Comment"
+                                            Style="{StaticResource Button.Secondary}"
+                                            ToolTip="Ctrl+Enter"
+                                            Visibility="{Binding HasNewComment, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
                         </DockPanel>
-                        <!--  Sync conflicts and unreadable files: skipped, never loaded; listed in the tooltip  -->
-                        <DockPanel
-                            Margin="0,0,0,6"
-                            ToolTip="{Binding Session.SkippedDetails}"
-                            Visibility="{Binding Session.SkippedSummary, Converter={StaticResource NotEmptyToVis}}">
-                            <Button
-                                Padding="8,0"
-                                Click="OpenFolder_Click"
-                                Content="Open folder"
-                                DockPanel.Dock="Right"
-                                Style="{StaticResource Button.Plain}"
-                                ToolTip="Show the files in Explorer, to compare or delete the conflict copies" />
-                            <materialDesign:PackIcon
-                                Width="14"
-                                Height="14"
-                                Margin="0,0,6,0"
-                                VerticalAlignment="Center"
-                                Foreground="{DynamicResource Status.Warning}"
-                                Kind="AlertOutline" />
-                            <TextBlock
-                                VerticalAlignment="Center"
-                                Style="{StaticResource Type.Caption}"
-                                Text="{Binding Session.SkippedSummary}"
-                                TextWrapping="Wrap" />
-                        </DockPanel>
-                        <DockPanel>
-                            <Button
-                                Padding="8,0"
-                                Click="ChooseFolder_Click"
-                                Content="Change…"
-                                DockPanel.Dock="Right"
-                                Style="{StaticResource Button.Plain}"
-                                ToolTip="Use another Stickies folder for this model" />
-                            <materialDesign:PackIcon
-                                Width="14"
-                                Height="14"
-                                Margin="0,0,6,0"
-                                VerticalAlignment="Center"
-                                Foreground="{DynamicResource Text.Tertiary}"
-                                Kind="FolderOutline" />
-                            <TextBlock
-                                VerticalAlignment="Center"
-                                Style="{StaticResource Type.Caption}"
-                                Text="{Binding Session.FolderPath}"
-                                TextTrimming="CharacterEllipsis"
-                                TextWrapping="NoWrap"
-                                ToolTip="{Binding Session.FolderPath}" />
-                        </DockPanel>
-                    </StackPanel>
-                </Border>
+                    </Border>
+                </Grid>
+
+                <!--  Under both: the status line, then notices about the folder; side by side where there is room  -->
+                <WrapPanel Grid.Row="1" Margin="14,4,0,2">
+                    <!--  Status line: what just happened, else how much the list shows  -->
+                    <DockPanel
+                        MinHeight="28"
+                        Margin="0,0,24,0"
+                        AutomationProperties.LiveSetting="Polite"
+                        AutomationProperties.Name="Status">
+                        <Button
+                            Height="24"
+                            Margin="8,0,0,0"
+                            Command="{Binding UndoCommand}"
+                            DockPanel.Dock="Right"
+                            Style="{StaticResource Button.Plain}"
+                            ToolTip="Bring the new issue back"
+                            Visibility="{Binding CanUndo, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <materialDesign:PackIcon Kind="Undo" Style="{StaticResource ButtonIconLabel}" />
+                                <TextBlock Text="Undo" />
+                            </StackPanel>
+                        </Button>
+                        <materialDesign:PackIcon
+                            Width="14"
+                            Height="14"
+                            Margin="0,7,8,0"
+                            VerticalAlignment="Top"
+                            Visibility="{Binding Feedback, Converter={StaticResource NotEmptyToVis}}">
+                            <materialDesign:PackIcon.Style>
+                                <Style TargetType="{x:Type materialDesign:PackIcon}">
+                                    <Setter Property="Kind" Value="InformationOutline" />
+                                    <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCapturing}" Value="True">
+                                            <Setter Property="Kind" Value="CrosshairsGps" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Accent.Text}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </materialDesign:PackIcon.Style>
+                        </materialDesign:PackIcon>
+                        <TextBlock
+                            Margin="0,5"
+                            VerticalAlignment="Center"
+                            Text="{Binding StatusText}"
+                            TextWrapping="Wrap">
+                            <TextBlock.Style>
+                                <Style BasedOn="{StaticResource Type.Secondary}" TargetType="{x:Type TextBlock}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCapturing}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </DockPanel>
+
+                    <!--  Issues of other models that share the folder: hidden unless asked for  -->
+                    <DockPanel Margin="0,0,24,0" Visibility="{Binding Session.OtherModelsText, Converter={StaticResource NotEmptyToVis}}">
+                        <Button
+                            Height="24"
+                            Command="{Binding ToggleOtherModelsCommand}"
+                            DockPanel.Dock="Right"
+                            FontSize="{StaticResource FontSize.Secondary}">
+                            <Button.Style>
+                                <Style BasedOn="{StaticResource Button.Plain}" TargetType="{x:Type Button}">
+                                    <Setter Property="Content" Value="Show" />
+                                    <Setter Property="ToolTip" Value="List those issues too and show their markers (for example after saving the model under a new name)" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Session.ShowOtherModels}" Value="True">
+                                            <Setter Property="Content" Value="Hide" />
+                                            <Setter Property="ToolTip" Value="List only the issues added in this model" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <materialDesign:PackIcon
+                            Width="14"
+                            Height="14"
+                            Margin="0,5,8,0"
+                            VerticalAlignment="Top"
+                            Foreground="{DynamicResource Text.Secondary}"
+                            Kind="FileMultipleOutline" />
+                        <TextBlock
+                            Margin="0,4"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource Type.Secondary}"
+                            Text="{Binding Session.OtherModelsText}"
+                            TextWrapping="Wrap" />
+                    </DockPanel>
+                    <!--  Sync conflicts and unreadable files: skipped, never loaded; listed in the tooltip  -->
+                    <DockPanel Margin="0,0,24,0" ToolTip="{Binding Session.SkippedDetails}" Visibility="{Binding Session.SkippedSummary, Converter={StaticResource NotEmptyToVis}}">
+                        <Button
+                            Height="24"
+                            Click="OpenFolder_Click"
+                            Content="Open folder"
+                            DockPanel.Dock="Right"
+                            FontSize="{StaticResource FontSize.Secondary}"
+                            Style="{StaticResource Button.Plain}"
+                            ToolTip="Show the files in Explorer, to compare or delete the conflict copies" />
+                        <materialDesign:PackIcon
+                            Width="14"
+                            Height="14"
+                            Margin="0,5,8,0"
+                            VerticalAlignment="Top"
+                            Foreground="{DynamicResource Status.Warning}"
+                            Kind="AlertOutline" />
+                        <TextBlock
+                            Margin="0,4"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource Type.Secondary}"
+                            Text="{Binding Session.SkippedSummary}"
+                            TextWrapping="Wrap" />
+                    </DockPanel>
+                </WrapPanel>
             </Grid>
         </Grid>
     </Grid>

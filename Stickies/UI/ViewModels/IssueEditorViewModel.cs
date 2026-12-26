@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using MaterialDesignThemes.Wpf;
 using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Core.Store;
@@ -15,30 +16,38 @@ namespace Stickies.UI.ViewModels
 {
     public sealed class StatusActionViewModel
     {
-        public StatusActionViewModel(string text, IssueStatus status, ICommand command, bool isPrimary)
+        public StatusActionViewModel(string text, IssueStatus status, ICommand command)
         {
             Text = text;
             Status = status;
             Command = command;
-            IsPrimary = isPrimary;
         }
 
         public string Text { get; }
         public IssueStatus Status { get; }
         public ICommand Command { get; }
-        public bool IsPrimary { get; }
+
+        /// <summary>The step the issue is waiting for (Resolve, and Close for its author): the filled button.</summary>
+        public bool IsPrimary => Status == IssueStatus.Resolved || Status == IssueStatus.Closed;
+
+        public PackIconKind Icon =>
+            Status == IssueStatus.Resolved ? PackIconKind.Check :
+            Status == IssueStatus.Closed ? PackIconKind.CheckAll :
+            Status == IssueStatus.InProgress ? PackIconKind.ProgressClock : PackIconKind.Restore;
     }
 
     public sealed class CommentViewModel
     {
-        public CommentViewModel(IssueComment comment, DateTimeOffset now)
+        public CommentViewModel(IssueComment comment, DateTimeOffset now, bool isFirst)
         {
+            IsFirst = isFirst;
             Author = comment.Author;
             Text = comment.Text;
             When = Display.When(comment.At, now);
             Exact = Display.Exact(comment.At);
         }
 
+        public bool IsFirst { get; }
         public string Author { get; }
         public string Text { get; }
         public string When { get; }
@@ -46,8 +55,9 @@ namespace Stickies.UI.ViewModels
     }
 
     /// <summary>
-    /// The selected (or new) issue: fields to edit, status actions and the comment thread. Every change is applied to a
-    /// fresh copy of the stored issue and saved with an overwrite guard, so a colleague's edit is never lost.
+    /// The selected (or new) issue. It opens for reading, with its status actions and comments; the fields appear when the
+    /// user edits it. Every change is applied to a fresh copy of the stored issue and saved with an overwrite guard, so a
+    /// colleague's edit is never lost.
     /// </summary>
     public sealed class IssueEditorViewModel : ObservableObject
     {
@@ -59,7 +69,7 @@ namespace Stickies.UI.ViewModels
         private readonly Action<IssueEditorViewModel> _discarded;
 
         private Issue _original;
-        private bool _isNew;
+        private bool _isNew, _editing;
         private string _title, _body, _assignee, _newComment;
         private IssuePriority _priority;
         private bool _isBusy;
@@ -82,7 +92,8 @@ namespace Stickies.UI.ViewModels
             _isNew = isNew;
 
             SaveCommand = new RelayCommand(() => _ = SaveAsync(), () => CanSave);
-            RevertCommand = new RelayCommand(Revert, () => IsDirty && !_isBusy);
+            EditCommand = new RelayCommand(Edit, () => !IsEditing && !_isBusy);
+            RevertCommand = new RelayCommand(Revert, () => IsEditing && !_isBusy);
             AddCommentCommand = new RelayCommand(() => _ = AddCommentAsync(), () => !_isNew && !_isBusy && !string.IsNullOrWhiteSpace(_newComment));
             OpenViewCommand = new RelayCommand(OpenView, () => _original.View != null && !_isBusy);
             ReloadCommand = new RelayCommand(() => _ = ReloadAsync(), () => !_isNew && !_isBusy);
@@ -91,6 +102,7 @@ namespace Stickies.UI.ViewModels
         }
 
         public ICommand SaveCommand { get; }
+        public ICommand EditCommand { get; }
         public ICommand RevertCommand { get; }
         public ICommand AddCommentCommand { get; }
         public ICommand OpenViewCommand { get; }
@@ -100,7 +112,11 @@ namespace Stickies.UI.ViewModels
         public Issue Original => _original;
         public string Id => _original.Id;
         public bool IsNew => _isNew;
-        public string Heading => (_original.Number.HasValue ? "#" + _original.Number.Value + " · " : "") + (_isNew ? "New issue" : Display.Status(_original.Status));
+
+        /// <summary>The number on the issue's marker in the views.</summary>
+        public string NumberText => _original.Number?.ToString();
+
+        public string Heading => _isNew ? "New issue" : Display.Status(_original.Status);
         public IssueStatus Status => _original.Status;
 
         // ------------------------------------------------------------------ fields
@@ -129,7 +145,7 @@ namespace Stickies.UI.ViewModels
         public bool IsDirty => _isNew || FieldsDiffer;
 
         /// <summary>The user typed or chose something that is not in the file yet, an unposted comment included.</summary>
-        public bool HasUnsaved => FieldsDiffer || !string.IsNullOrWhiteSpace(_newComment);
+        public bool HasUnsaved => FieldsDiffer || HasNewComment;
 
         private bool FieldsDiffer =>
             Norm(_title) != Norm(_original.Title) || Norm(_body) != Norm(_original.Body) ||
@@ -137,33 +153,53 @@ namespace Stickies.UI.ViewModels
 
         public bool CanSave => !_isBusy && IsDirty && !string.IsNullOrWhiteSpace(_title);
         public string SaveText => _isNew ? "Add issue" : "Save";
-        public string RevertText => _isNew ? "Discard" : "Undo changes";
-        public bool ShowSaveBar => IsDirty;
+
+        /// <summary>The fields show instead of the text: a new issue, one the user edits, or one with unsaved changes.</summary>
+        public bool IsEditing => _editing || IsDirty;
+        public bool IsReading => !IsEditing;
+        public bool IsEditingStored => IsEditing && !_isNew;
+
+        private void Edit()
+        {
+            _editing = true;
+            FieldsChanged();
+            CommandManager.InvalidateRequerySuggested();
+        }
 
         public void AssignTo(string person) => Assignee = person;
 
         // ------------------------------------------------------------------ read-only details
 
-        public string CreatedText => "Created by " + _original.Author + " · " + Display.When(_original.Created, _clock());
+        public string TitleText => string.IsNullOrWhiteSpace(_original.Title) ? "(untitled)" : _original.Title;
+        public string BodyText => string.IsNullOrWhiteSpace(_original.Body) ? null : _original.Body.Trim();
+        public string AssigneeText => string.IsNullOrWhiteSpace(_original.Assignee) ? "Nobody yet" : Display.You(_original.Assignee, _me);
+        public bool IsUnassigned => string.IsNullOrWhiteSpace(_original.Assignee);
+        public bool IsHighPriority => _original.Priority == IssuePriority.High;
+        public bool IsLowPriority => _original.Priority == IssuePriority.Low;
+
+        public string CreatedText => "By " + Display.You(_original.Author, _me) + " · " + Display.When(_original.Created, _clock());
         public string CreatedExact => Display.Exact(_original.Created);
         public string ResolvedText => _original.ResolvedAt.HasValue
-            ? (_original.Status == IssueStatus.Closed ? "Closed by " : "Resolved by ") + _original.ResolvedBy + " · " + Display.When(_original.ResolvedAt.Value, _clock())
+            ? Display.You(_original.ResolvedBy, _me) + " · " + Display.When(_original.ResolvedAt.Value, _clock())
             : null;
+        public string ResolvedExact => _original.ResolvedAt.HasValue ? Display.Exact(_original.ResolvedAt.Value) : null;
 
         public string ArchivedText => _original.IsArchived
             ? "Archived: done and unchanged for over a week. Reopening it or adding a comment brings it back to the active list."
             : null;
 
-        public string ViewText => _original.View == null ? null : _original.View.Name + " · " + Display.ViewType(_original.View.Type);
+        public string ViewText => _original.View?.Name;
+        public string ViewTypeText => _original.View == null ? null : Display.ViewType(_original.View.Type);
         public string ElementText => _original.Location?.ElementCategory;
 
-        /// <summary>"Added in P123_EL" for an issue of another model that shares the folder.</summary>
-        public string OtherModelText => _original.IsOtherModel ? Display.OtherModel(_original) : null;
+        /// <summary>The model an issue of another model in the folder was added in.</summary>
+        public string OtherModelText => !_original.IsOtherModel ? null : string.IsNullOrWhiteSpace(_original.Model?.Name) ? "Another model" : _original.Model.Name;
 
         public IReadOnlyList<StatusActionViewModel> StatusActions =>
             _isNew ? new List<StatusActionViewModel>() :
             IssueWorkflow.NextStatuses(_original, _me)
-                .Select((s, i) => new StatusActionViewModel(Display.StatusAction(_original.Status, s), s, SetStatusCommand, i == 0))
+                .Select(s => new StatusActionViewModel(Display.StatusAction(_original.Status, s), s, SetStatusCommand))
+                .OrderBy(a => a.IsPrimary ? 0 : 1)
                 .ToList();
 
         public string CloseHint => !_isNew && _original.Status == IssueStatus.Resolved && !IssueWorkflow.CanClose(_original, _me)
@@ -172,7 +208,8 @@ namespace Stickies.UI.ViewModels
 
         public ObservableCollection<CommentViewModel> Comments { get; } = new ObservableCollection<CommentViewModel>();
         public bool HasComments => Comments.Count > 0;
-        public string NewComment { get => _newComment; set => Set(ref _newComment, value); }
+        public string NewComment { get => _newComment; set { if (Set(ref _newComment, value)) OnPropertyChanged(nameof(HasNewComment)); } }
+        public bool HasNewComment => !string.IsNullOrWhiteSpace(_newComment);
 
         public TargetState Target
         {
@@ -189,7 +226,11 @@ namespace Stickies.UI.ViewModels
             _target.HasFlag(TargetState.ViewMissing) ? "The saved view no longer exists." :
             _target.HasFlag(TargetState.ElementMissing) ? "The element this issue is about no longer exists." : null;
 
-        public bool IsBusy { get => _isBusy; private set => Set(ref _isBusy, value); }
+        public bool IsBusy
+        {
+            get => _isBusy;
+            private set { if (Set(ref _isBusy, value)) CommandManager.InvalidateRequerySuggested(); } // the buttons follow at once, not at the next mouse move
+        }
 
         /// <summary>Message above the form (conflict, error or notice).</summary>
         public string Banner { get => _banner; private set => Set(ref _banner, value); }
@@ -203,7 +244,10 @@ namespace Stickies.UI.ViewModels
             var wasNew = _isNew;
             // An unfinished issue may have waited a while: someone else can have used its number by now.
             if (wasNew && _session.AllIssues.Any(i => i.Number == _original.Number)) _original.Number = IssueNumbers.Next(_session.AllIssues);
-            if (await CommitAsync(i => IssueWorkflow.Edit(i, _title, _body, _priority, _assignee, _clock()))) _saved?.Invoke(this, wasNew);
+            if (!await CommitAsync(i => IssueWorkflow.Edit(i, _title, _body, _priority, _assignee, _clock()))) return;
+            _editing = false;
+            FieldsChanged();
+            _saved?.Invoke(this, wasNew);
         }
 
         private async Task SetStatusAsync(IssueStatus status)
@@ -263,6 +307,7 @@ namespace Stickies.UI.ViewModels
         private void Revert()
         {
             if (_isNew) { _discarded?.Invoke(this); return; }
+            _editing = false;
             LoadFields();
         }
 
@@ -274,6 +319,7 @@ namespace Stickies.UI.ViewModels
                 var latest = await _session.LoadLatestAsync(_original.Id);
                 if (latest == null) { ShowBanner("This issue is no longer in the active folder.", true); return; }
                 _original = latest;
+                _editing = false;
                 ClearBanner();
                 LoadFields();
             }
@@ -329,7 +375,7 @@ namespace Stickies.UI.ViewModels
         {
             Comments.Clear();
             var now = _clock();
-            foreach (var c in _original.Comments ?? new List<IssueComment>()) Comments.Add(new CommentViewModel(c, now));
+            foreach (var c in _original.Comments ?? new List<IssueComment>()) Comments.Add(new CommentViewModel(c, now, Comments.Count == 0));
             RefreshAll();
         }
 
@@ -337,7 +383,9 @@ namespace Stickies.UI.ViewModels
         {
             OnPropertyChanged(nameof(IsDirty));
             OnPropertyChanged(nameof(CanSave));
-            OnPropertyChanged(nameof(ShowSaveBar));
+            OnPropertyChanged(nameof(IsEditing));
+            OnPropertyChanged(nameof(IsReading));
+            OnPropertyChanged(nameof(IsEditingStored));
         }
 
         private void ShowBanner(string message, bool isError)

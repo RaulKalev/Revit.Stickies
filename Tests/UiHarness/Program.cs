@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -32,6 +34,7 @@ namespace Stickies.UiHarness
         private static readonly StringBuilder Log = new StringBuilder();
         private static int _failures;
         private static string _out;
+        private static double _scale = 1;
 
         [STAThread]
         public static int Main(string[] args)
@@ -56,8 +59,10 @@ namespace Stickies.UiHarness
 
         private static void Run()
         {
-            // STICKIES_HARNESS_ROOT: an empty folder to work in (README screenshots use a mapped drive so the footer path reads well).
+            // STICKIES_HARNESS_ROOT: an empty folder to work in (README screenshots use a mapped drive so the proposed folder reads well).
+            // STICKIES_HARNESS_SCALE: 2 for README screenshots, so the text stays sharp on high-resolution screens.
             var workRoot = Environment.GetEnvironmentVariable("STICKIES_HARNESS_ROOT");
+            if (double.TryParse(Environment.GetEnvironmentVariable("STICKIES_HARNESS_SCALE"), out var scale) && scale >= 1) _scale = scale;
             var work = string.IsNullOrWhiteSpace(workRoot) ? Path.Combine(Path.GetTempPath(), "StickiesHarness", Guid.NewGuid().ToString("N")) : workRoot;
             var dropbox = Path.Combine(work, "Dropbox", "P123 School");
             Directory.CreateDirectory(dropbox);
@@ -109,6 +114,7 @@ namespace Stickies.UiHarness
             Check(vm.IsCapturing && vm.Feedback != null, "add: asks for the spot in the view");
             Check(WaitFor(() => vm.Editor != null && vm.Editor.IsNew), "add: new issue form opens after the capture");
             Check(!vm.Editor.SaveCommand.CanExecute(null), "add: cannot save without a title");
+            Check(vm.Editor.IsEditing && Shown(pane, "TitleBox"), "add: a new issue starts with its fields");
             Capture(pane, "04_new_issue_dark.png");
             vm.Editor.Title = "Camera too close to door";
             vm.Editor.Body = "Move VVS-03 at least 500 mm from the frame";
@@ -117,6 +123,7 @@ namespace Stickies.UiHarness
             vm.Editor.SaveCommand.Execute(null);
             Check(WaitFor(() => vm.Editor != null && !vm.Editor.IsNew), "add: saved");
             var first = vm.Editor.Id;
+            Check(vm.Editor.IsReading && !Shown(pane, "TitleBox"), "add: once added, the issue shows for reading");
             var stored = colleague.Load(first);
             Check(stored != null && stored.Title == "Camera too close to door" && stored.Priority == IssuePriority.High && stored.Assignee == "joonas" && stored.Author == Me,
                 "add: file written with title, priority, assignee and author");
@@ -136,14 +143,14 @@ namespace Stickies.UiHarness
 
             // ================================================================ colleagues' issues
             var now = DateTimeOffset.Now;
-            colleague.Save(Issue("Missing card reader", "joonas", IssueStatus.InProgress, IssuePriority.Normal, null, now.AddHours(-3)));
-            var resolvedByOther = Issue("Wrong cable tray height", "joonas", IssueStatus.Resolved, IssuePriority.Low, Me, now.AddDays(-2));
+            colleague.Save(Issue("Missing card reader", "joonas", IssueStatus.InProgress, IssuePriority.Normal, null, now.AddHours(-3), 3));
+            var resolvedByOther = Issue("Wrong cable tray height", "joonas", IssueStatus.Resolved, IssuePriority.Low, Me, now.AddDays(-2), 4);
             resolvedByOther.ResolvedBy = Me;
             resolvedByOther.ResolvedAt = now.AddDays(-1);
             colleague.Save(resolvedByOther);
-            var closed = Issue("Duplicate smoke detector", "mari", IssueStatus.Closed, IssuePriority.High, "joonas", now.AddDays(-9));
+            var closed = Issue("Duplicate smoke detector", "mari", IssueStatus.Closed, IssuePriority.High, "joonas", now.AddDays(-9), 5);
             colleague.Save(closed);
-            var gone = Issue("Socket outlet behind the cabinet", "mari", IssueStatus.Open, IssuePriority.Normal, null, now.AddMinutes(-20));
+            var gone = Issue("Socket outlet behind the cabinet", "mari", IssueStatus.Open, IssuePriority.Normal, Me, now.AddMinutes(-20), 2);
             gone.View = new IssueView { UniqueId = "deleted-view", Name = "EN_1_korrus_old", Type = "FloorPlan" };
             colleague.Save(gone);
             host.Targets[gone.Id] = TargetState.ViewMissing;
@@ -197,14 +204,17 @@ namespace Stickies.UiHarness
             Check(vm.Rows.Count == 1 && vm.Rows[0].Id == first, "search covers the details");
             vm.SearchText = null;
             vm.PriorityHigh = true;
-            Check(vm.Rows.Count == 2 && vm.HasActiveFilters, "priority filter");
+            Check(vm.Rows.Count == 2 && vm.HasActiveFilters && vm.FilterSummary == "High priority", "priority filter, also said in words");
+            Check(vm.ActiveCount == 1 && vm.ResolvedCount == 0 && vm.ClosedCount == 1 && vm.AllCount == 2, "the scope buttons count what they would show with the filter");
             vm.Author = "mari";
+            Check(vm.FilterSummary == "High priority · by mari", "several filters in words");
             Check(vm.Rows.Count == 1 && vm.Rows[0].Id == closed.Id, "author filter combines with priority");
             vm.AssigneeFilter = "nobody";
             Check(vm.ShowNoMatches, "no matches state");
             Capture(pane, "06_no_matches_dark.png");
             vm.ClearFiltersCommand.Execute(null);
-            Check(vm.Rows.Count == 5 && !vm.HasActiveFilters, "clear filters");
+            Check(vm.Rows.Count == 5 && !vm.HasActiveFilters && vm.FilterSummary == null, "clear filters");
+            Check(vm.ActiveCount == 3 && vm.ResolvedCount == 1 && vm.ClosedCount == 1 && vm.AllCount == 5, "the scope buttons count all issues again");
             vm.SortColumn = "title";
             vm.SortDescending = false;
             Check(vm.Rows.First().Title == "Camera too close to door" && vm.Rows.Last().Title == "Wrong cable tray height", "sort by title ascending");
@@ -236,13 +246,25 @@ namespace Stickies.UiHarness
             vm.Selected = vm.Rows.First(r => r.Id == first);
             var editor = vm.Editor;
             Check(editor != null && !editor.IsNew && editor.Title == "Camera too close to door", "selecting a row opens the issue");
-            Check(!editor.ShowSaveBar, "no save bar until something changes");
+            Pump();
+            Check(editor.IsReading && Find(pane, "Resolve") != null && Find(pane, "Save") == null, "an issue opens for reading, with its next step in sight");
+            editor.EditCommand.Execute(null);
+            Pump();
+            Check(editor.IsEditing && Shown(pane, "TitleBox") && Find(pane, "Save") != null && Find(pane, "Resolve") == null && !editor.SaveCommand.CanExecute(null), "the pencil shows the fields, with Save and Cancel instead");
+            vm.CloseOrKeep();
+            Check(vm.Editor == editor && editor.IsReading, "Esc leaves the fields when nothing was changed");
+            editor.EditCommand.Execute(null);
+            editor.Title = "Not this";
+            editor.RevertCommand.Execute(null);
+            Check(editor.IsReading && editor.TitleText == "Camera too close to door", "Cancel leaves the issue as it was");
+            editor.EditCommand.Execute(null);
+            Capture(pane, "22_edit_dark.png");
             editor.Title = "Camera too close to the door";
-            Check(editor.ShowSaveBar && editor.SaveCommand.CanExecute(null), "editing shows Save");
+            Check(editor.SaveCommand.CanExecute(null), "editing allows Save");
             editor.SaveCommand.Execute(null);
-            Check(WaitFor(() => !editor.IsDirty && colleague.Load(first).Title == "Camera too close to the door"), "edit saved");
+            Check(WaitFor(() => !editor.IsDirty && colleague.Load(first).Title == "Camera too close to the door") && editor.IsReading && editor.TitleText == "Camera too close to the door", "edit saved, and shown for reading");
 
-            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Start", "Resolve" }), "open issue offers Start and Resolve");
+            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Resolve", "Start" }) && editor.StatusActions.Single(a => a.IsPrimary).Text == "Resolve", "open issue offers Resolve first, and Start");
             editor.SetStatusCommand.Execute(IssueStatus.InProgress);
             Check(WaitFor(() => colleague.Load(first).Status == IssueStatus.InProgress), "Start → in progress");
             editor.NewComment = "Moved it 600 mm to the left.";
@@ -250,11 +272,11 @@ namespace Stickies.UiHarness
             Check(WaitFor(() => colleague.Load(first).Comments.Count == 1 && editor.NewComment == null), "comment saved and box cleared");
             editor.SetStatusCommand.Execute(IssueStatus.Resolved);
             Check(WaitFor(() => colleague.Load(first).Status == IssueStatus.Resolved && colleague.Load(first).ResolvedBy == Me), "Resolve records who resolved it");
-            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Close", "Reopen" }), "author may close a resolved issue");
+            Check(editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Close", "Reopen" }) && editor.StatusActions[0].IsPrimary, "author may close a resolved issue");
             Capture(pane, "08_issue_dark.png");
 
             vm.Selected = vm.Rows.First(r => r.Id == resolvedByOther.Id);
-            Check(vm.Editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Reopen" }) && vm.Editor.CloseHint != null,
+            Check(vm.Editor.StatusActions.Select(a => a.Text).SequenceEqual(new[] { "Reopen" }) && vm.Editor.CloseHint != null && !vm.Editor.StatusActions[0].IsPrimary,
                 "only the author closes: others see a hint instead");
             Check(vm.Editor.TargetText != null, "issue shows the missing element");
 
@@ -331,7 +353,7 @@ namespace Stickies.UiHarness
             vm.SearchText = null;
             Check(vm.Rows.Single(r => r.HasDraft).Id == first, "drafts: the mark survives filtering");
             markers.Click(first);
-            Check(vm.Editor.Body == "Half a sentence about" && vm.Editor.NewComment == "And half a comm" && vm.Editor.ShowSaveBar && !vm.Rows.Any(r => r.HasDraft),
+            Check(vm.Editor.Body == "Half a sentence about" && vm.Editor.NewComment == "And half a comm" && vm.Editor.IsEditing && !vm.Rows.Any(r => r.HasDraft),
                 "drafts: opening the issue again brings text and comment back");
 
             var other = new ActiveModel
@@ -380,7 +402,14 @@ namespace Stickies.UiHarness
             StartIssue();
             vm.Editor.Title = "Not wanted";
             vm.Editor.RevertCommand.Execute(null);
-            Check(vm.Editor == null && !vm.HasNewDraft, "drafts: Discard really discards");
+            Check(vm.Editor == null && !vm.HasNewDraft && vm.CanUndo && vm.StatusText.Contains("discarded"), "drafts: Discard discards at once and offers Undo");
+            Capture(pane, "23_undo_dark.png");
+            vm.UndoCommand.Execute(null);
+            Check(vm.Editor?.Title == "Not wanted" && vm.Editor.IsNew && !vm.CanUndo, "drafts: Undo brings the text back");
+            vm.Editor.RevertCommand.Execute(null);
+            vm.Selected = vm.Rows.First(r => r.Id == closed.Id);
+            Check(!vm.CanUndo && !vm.HasNewDraft, "drafts: Undo is gone after the next step");
+            vm.CloseEditorCommand.Execute(null);
             StartIssue();
             vm.Editor.Title = "Saved while I look elsewhere";
             var inFlight = vm.Editor;
@@ -486,6 +515,11 @@ namespace Stickies.UiHarness
             reloaded.Theme.ToggleTheme();
             Pump();
             Capture(reloaded, "10_issue_light.png");
+            Layouts(window, reloaded, first, "light");
+            reloaded.Theme.ToggleTheme();
+            Layouts(window, reloaded, first, "dark");
+            CaptureMenu(reloaded, "24_menu_dark.png");
+            reloaded.Theme.ToggleTheme();
             reloaded.ViewModel.Selected = null;
             Pump();
             Capture(reloaded, "11_list_light.png");
@@ -493,7 +527,11 @@ namespace Stickies.UiHarness
             reloaded.Theme.ApplyTheme();
             Pump();
             Capture(reloaded, "12_list_high_contrast.png");
+            reloaded.ViewModel.Selected = reloaded.ViewModel.Rows.First(r => r.Id == first);
+            Capture(reloaded, "25_issue_high_contrast.png");
+            reloaded.ViewModel.Selected = null;
             ThemeManager.ForceHighContrast = null;
+            reloaded.Theme.ApplyTheme();
 
             // ================================================================ floating window (pane not created: AppLoader load)
             shellHost.Content = null;
@@ -501,17 +539,107 @@ namespace Stickies.UiHarness
             floating.Show();
             Pump();
             Check(reloaded.IsVisible && ReferenceEquals(floating.Content, reloaded), "panel shows in the floating window");
+            Capture(reloaded, "26_window_light.png");
             var released = floating.Release();
             floating.Close();
             shellHost.Content = released;
             Pump();
             Check(ReferenceEquals(shellHost.Content, reloaded) && reloaded.IsVisible, "closing the window hands the panel back to the pane");
 
+            Measure(dispatcher, work, shellHost);
             reloadedSession.Dispose();
             window.Close();
 
             SaveImage(RibbonPreview(), "ribbon_buttons.png");
             try { Directory.Delete(work, true); } catch { }
+        }
+
+        /// <summary>The pane at the sizes Revit gives it: docked at the side (wide, narrow, short) and at the bottom.</summary>
+        private static void Layouts(Window window, MarkupPane pane, string issueId, string appearance)
+        {
+            void Size(double width, double height, PaneArrangement expected, string name)
+            {
+                window.Width = width;
+                window.Height = height;
+                Pump();
+                pane.ViewModel.Selected = null;
+                Pump();
+                Check(pane.Arrangement == expected && Shown(pane, "IssueList"), "layout " + width + "x" + height + ": " + expected);
+                var overflow = RowsOverflow(pane);
+                Check(overflow == null, "layout " + width + "x" + height + ": every row fits the list" + (overflow == null ? "" : " - " + overflow));
+                Capture(pane, "layout_" + name + "_list_" + appearance + ".png");
+                pane.ViewModel.Selected = pane.ViewModel.Rows.First(r => r.Id == issueId);
+                Pump();
+                Check(Shown(pane, "EditorPart") && Shown(pane, "IssueList") == (expected != PaneArrangement.OneAtATime) && Find(pane, "Close") != null,
+                    "layout " + width + "x" + height + ": the issue and its next step are in sight");
+                Capture(pane, "layout_" + name + "_issue_" + appearance + ".png");
+            }
+
+            Size(240, 700, PaneArrangement.Stacked, "narrow");
+            Size(320, 440, PaneArrangement.OneAtATime, "short");
+            Size(1300, 260, PaneArrangement.SideBySide, "bottom");
+            Size(760, 560, PaneArrangement.SideBySide, "window");
+            pane.ViewModel.Editor.EditCommand.Execute(null);
+            window.Width = 1300;
+            window.Height = 260;
+            Pump();
+            Check(Find(pane, "Save") != null && Shown(pane, "TitleBox"), "layout: Save is in sight while editing in a low, wide pane");
+            Capture(pane, "layout_bottom_edit_" + appearance + ".png");
+            pane.ViewModel.CloseEditorCommand.Execute(null);
+
+            // Windows "Text size" 150 %: read when the pane is shown; the same width holds less.
+            var content = window.Content;
+            ThemeManager.ForceTextScale = 1.5;
+            window.Content = null;
+            window.Content = content;
+            Size(760, 900, PaneArrangement.Stacked, "large_text");
+            ThemeManager.ForceTextScale = null;
+            window.Content = null;
+            window.Content = content;
+
+            pane.ViewModel.CloseEditorCommand.Execute(null);
+            window.Width = 380;
+            window.Height = 820;
+            Pump();
+        }
+
+        /// <summary>How long the pane takes to appear and to show a long list (compare between versions; no limit checked).</summary>
+        private static void Measure(Dispatcher dispatcher, string work, ContentControl host)
+        {
+            var folder = new MarkupFolder(Path.Combine(work, "Dropbox", "Large", "_stickies"));
+            var store = new IssueStore(folder);
+            store.Initialize(new MarkupProject { ModelGuid = "large", ProjectName = "Large" });
+            var now = DateTimeOffset.Now;
+            for (var i = 0; i < 400; i++)
+            {
+                var words = i % 5 == 0 ? " is behind the cabinet and the door cannot be opened, see the architect's furniture plan" : " is behind the cabinet";
+                store.Save(Issue("Socket outlet " + i + words, i % 3 == 0 ? Me : "mari", (IssueStatus)(i % 4), (IssuePriority)(i % 3), i % 2 == 0 ? "joonas" : null, now.AddMinutes(-i), i + 995));
+            }
+            var overlay = new OverlayState();
+            for (var round = 1; round <= 3; round++)
+            {
+                var session = new MarkupSession(dispatcher, overlay, new LocalSettingsStore(Path.Combine(work, "AppData", "measure")));
+                var watch = Stopwatch.StartNew();
+                var pane = new MarkupPane(overlay, session, new FakeRevitHost(dispatcher), new FakeMarkerSink(), Me);
+                var built = watch.ElapsedMilliseconds;
+                host.Content = pane;
+                Pump();
+                var shown = watch.ElapsedMilliseconds;
+                session.SetModel(new ActiveModel { Title = "Large", ModelGuid = "large", ModelPath = Path.Combine(work, "Dropbox", "Large", "Large.rvt"), DocumentKey = "large" + round });
+                WaitFor(() => pane.ViewModel.Rows.Count == 400);
+                var listed = watch.ElapsedMilliseconds;
+                pane.ViewModel.Selected = pane.ViewModel.Rows[0];
+                Pump();
+                var opened = watch.ElapsedMilliseconds;
+                pane.ViewModel.SearchText = "outlet 1";
+                Pump();
+                var searched = watch.ElapsedMilliseconds;
+                if (round == 1) Capture(pane, "27_long_list.png");
+                pane.ViewModel.SearchText = null; // the filter is remembered for the next round
+                Log.AppendLine("TIME round " + round + ": built " + built + " ms, shown " + (shown - built) + " ms, 400 issues listed " + (listed - shown) +
+                               " ms, first issue opened " + (opened - listed) + " ms, search " + (searched - opened) + " ms");
+                session.Dispose();
+            }
         }
 
         /// <summary>The ribbon as Revit shows it: the Stickies icon next to the Markers eye (on, off), dark and light theme.</summary>
@@ -546,11 +674,11 @@ namespace Stickies.UiHarness
             return dir?.FullName ?? AppContext.BaseDirectory;
         }
 
-        private static Issue Issue(string title, string author, IssueStatus status, IssuePriority priority, string assignee, DateTimeOffset at)
+        private static Issue Issue(string title, string author, IssueStatus status, IssuePriority priority, string assignee, DateTimeOffset at, int? number = null)
         {
             return new Issue
             {
-                Id = IssueId.New(at), Title = title, Author = author, Status = status, Priority = priority, Assignee = assignee,
+                Id = IssueId.New(at), Number = number, Title = title, Author = author, Status = status, Priority = priority, Assignee = assignee,
                 Created = at, Modified = at,
                 View = new IssueView { UniqueId = "view-plan-2", Name = "EN_2_korrus_VVS", Type = "FloorPlan" },
                 Location = new IssueLocation { Point = new[] { 1.0, 2, 3 } }
@@ -570,9 +698,36 @@ namespace Stickies.UiHarness
             Pump();
         }
 
+        /// <summary>The first shown row that is laid out wider than the list shows, or taller than its content needs; null if all fit.</summary>
+        private static string RowsOverflow(MarkupPane pane)
+        {
+            var list = (ListBox)pane.FindName("IssueList");
+            var viewport = Descendants(list).OfType<ScrollContentPresenter>().First();
+            foreach (var row in Descendants(list).OfType<ListBoxItem>())
+            {
+                if (row.ActualWidth > viewport.ActualWidth + 0.5) return "row " + row.ActualWidth + " wide in a list of " + viewport.ActualWidth;
+                foreach (var wrap in Descendants(row).OfType<WrapPanel>())
+                {
+                    var bottom = wrap.Children.Cast<UIElement>().Where(c => c.IsVisible).Select(c => c.TranslatePoint(new Point(0, c.RenderSize.Height), wrap).Y).DefaultIfEmpty(0).Max();
+                    if (wrap.ActualHeight > bottom + 1.5) return "row with a gap of " + (wrap.ActualHeight - bottom);
+                }
+            }
+            return null;
+        }
+
+        private static IEnumerable<DependencyObject> Descendants(DependencyObject node)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+            {
+                var child = VisualTreeHelper.GetChild(node, i);
+                yield return child;
+                foreach (var below in Descendants(child)) yield return below;
+            }
+        }
+
         private static Button Find(DependencyObject node, string text)
         {
-            if (node is Button b && b.IsVisible && Equals(b.Content, text)) return b;
+            if (node is Button b && b.IsVisible && (Equals(b.Content, text) || AutomationProperties.GetName(b) == text)) return b;
             for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
             {
                 var found = Find(VisualTreeHelper.GetChild(node, i), text);
@@ -603,11 +758,27 @@ namespace Stickies.UiHarness
             return condition();
         }
 
+        private static bool Shown(MarkupPane pane, string part) => pane.FindName(part) is FrameworkElement e && e.IsVisible && e.ActualHeight > 0 && e.ActualWidth > 0;
+
+        private static void CaptureMenu(MarkupPane pane, string name)
+        {
+            var button = (Button)pane.FindName("MenuButton");
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump();
+            var menu = button.ContextMenu;
+            Check(menu != null && menu.IsOpen && menu.ActualWidth > 0, "the menu opens");
+            Capture(menu, name);
+            menu.IsOpen = false;
+            Pump();
+        }
+
         private static void Capture(FrameworkElement element, string name)
         {
             Pump();
+            // The issue fades in when it opens.
+            if (element is MarkupPane pane && pane.FindName("EditorPart") is UIElement part && part.IsVisible) WaitFor(() => part.Opacity > 0.999);
             element.UpdateLayout();
-            var bmp = new RenderTargetBitmap((int)element.ActualWidth, (int)element.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var bmp = new RenderTargetBitmap((int)(element.ActualWidth * _scale), (int)(element.ActualHeight * _scale), 96 * _scale, 96 * _scale, PixelFormats.Pbgra32);
             bmp.Render(element);
             SaveImage(bmp, name);
         }

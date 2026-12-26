@@ -9,16 +9,23 @@ using Newtonsoft.Json;
 
 namespace Stickies.UI
 {
-    /// <summary>Per-user UI preferences (appearance). Project data is never stored here.</summary>
+    /// <summary>Per-user UI preferences (appearance, splitter positions). Project data is never stored here.</summary>
     public class UiPreferences
     {
         public bool IsDarkMode { get; set; } = true;
+
+        /// <summary>The list's share of the height while an issue is open below it.</summary>
+        public double ListShareStacked { get; set; } = 0.4;
+
+        /// <summary>The list's share of the width while the issue is beside it.</summary>
+        public double ListShareWide { get; set; } = 0.45;
     }
 
     /// <summary>
     /// Applies the appearance to a view (pane or window): Dark/Light palette, plus the Windows accessibility preferences
     ///  - High contrast       → palette built from the system high-contrast colours,
-    ///  - Transparency off    → solid materials (no gradients/shadows).
+    ///  - Transparency off    → solid materials (no gradients/shadows),
+    ///  - Animations off      → <see cref="ReducedMotion"/> (Motion helper uses opacity only).
     /// Only the palette dictionary is swapped; shared styles stay merged. Preferences persist to
     /// %LocalAppData%\RK Tools\Stickies\ui.json.
     /// </summary>
@@ -31,6 +38,8 @@ namespace Stickies.UI
         /// <summary>Overrides for tests (null = follow Windows).</summary>
         public static bool? ForceHighContrast { get; set; }
         public static bool? ForceSolidMaterials { get; set; }
+        public static bool? ForceReducedMotion { get; set; }
+        public static double? ForceTextScale { get; set; }
 
         private readonly FrameworkElement _view;
         private readonly List<KeyValuePair<ResourceDictionary, ResourceDictionary[]>> _applied =
@@ -80,9 +89,36 @@ namespace Stickies.UI
             }
         }
 
+        /// <summary>Windows "Animation effects" switched off.</summary>
+        public static bool ReducedMotion => ForceReducedMotion ?? !SystemParameters.ClientAreaAnimation;
+
+        /// <summary>
+        /// Windows "Text size" (Settings → Accessibility), 1.0–2.25. WPF follows display scaling on its own but not this
+        /// setting, so the pane scales its content by it.
+        /// </summary>
+        public static double TextScaleFactor
+        {
+            get
+            {
+                if (ForceTextScale.HasValue) return ForceTextScale.Value;
+                try
+                {
+                    using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Accessibility"))
+                    {
+                        if (key?.GetValue("TextScaleFactor") is int percent && percent >= 100 && percent <= 225) return percent / 100.0;
+                    }
+                }
+                catch
+                {
+                    // unreadable: the normal size
+                }
+                return 1.0;
+            }
+        }
+
         private void OnSystemParametersChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(SystemParameters.HighContrast))
+            if (e.PropertyName == nameof(SystemParameters.HighContrast) || e.PropertyName == nameof(SystemParameters.ClientAreaAnimation))
             {
                 _view.Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -179,17 +215,19 @@ namespace Stickies.UI
             var btn = b(SystemColors.ControlColor);
             var d = new ResourceDictionary();
             foreach (var k in new[] { "Window.Background", "Sidebar.Material", "Toolbar.Material", "Floating.Material", "Surface.Content",
-                                      "Surface.Raised", "Surface.Inset", "Input.Fill", "Control.Fill", "PrimaryBackgroundBrush",
+                                      "Surface.Raised", "Surface.Inset", "Input.Fill", "Control.Fill", "Marker.Text", "Marker.InProgress.Text",
                                       "Row.Alternate", "Status.Ok.Subtle", "Status.Info.Subtle", "Status.Warning.Subtle",
-                                      "Status.Error.Subtle", "Status.Neutral.Subtle", "Accent.Subtle" })
+                                      "Status.Error.Subtle", "Status.Neutral.Subtle", "Accent.Subtle",
+                                      "Row.Selected", "Row.SelectedInactive" })
                 d[k] = window;
             foreach (var k in new[] { "Window.Stroke", "Sidebar.Edge", "Floating.Edge", "Surface.Stroke", "Separator", "Control.Stroke",
-                                      "Input.Stroke", "Input.StrokeHover", "Text.Primary", "Text.Secondary", "ForegroundBrush", "IconBrush",
+                                      "Input.Stroke", "Input.StrokeHover", "Text.Primary", "Text.Secondary",
+                                      "Marker.Open", "Marker.InProgress", "Marker.Resolved", "Marker.Closed",
                                       "Status.Ok", "Status.Info", "Status.Warning", "Status.Error", "Status.Neutral" })
                 d[k] = text;
             d["Text.Tertiary"] = text;
             d["Text.Disabled"] = gray;
-            foreach (var k in new[] { "Accent", "Accent.Hover", "Accent.Pressed", "Row.Selected", "Row.SelectedInactive", "Control.FillPressed" })
+            foreach (var k in new[] { "Accent", "Accent.Hover", "Accent.Pressed", "Row.SelectedEdge", "Control.FillPressed" })
                 d[k] = highlight;
             d["Text.OnAccent"] = highlightText;
             d["Accent.Text"] = hot;
