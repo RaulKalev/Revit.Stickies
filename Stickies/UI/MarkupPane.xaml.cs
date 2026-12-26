@@ -15,8 +15,8 @@ namespace Stickies.UI
 {
     /// <summary>
     /// The pane's UI, placed into the shell's host on every load (see Shell/PaneShell). Everything in here is reloadable.
-    /// Bound to <see cref="PaneViewModel"/>; code-behind handles appearance, list gestures, the list/issue split and the
-    /// folder picker only.
+    /// Bound to <see cref="PaneViewModel"/>; code-behind handles appearance, list gestures, where the list and the issue go
+    /// for the pane's size (<see cref="PaneLayout"/>) and the folder picker only.
     /// </summary>
     public partial class MarkupPane : UserControl
     {
@@ -31,16 +31,22 @@ namespace Stickies.UI
             DataContext = ViewModel;
             _theme = new ThemeManager(this);
             _theme.ApplyTheme();
-            _theme.ThemeChanged += (s, e) => UpdateThemeButton();
-            UpdateThemeButton();
 
             UpdateMarkersButton();
             // Subscribe only while shown, so a pane left behind by a hot reload does not stay subscribed.
-            Loaded += (s, e) => { _overlay.Changed -= OnOverlayChanged; _overlay.Changed += OnOverlayChanged; UpdateMarkersButton(); };
+            Loaded += (s, e) =>
+            {
+                _overlay.Changed -= OnOverlayChanged;
+                _overlay.Changed += OnOverlayChanged;
+                UpdateMarkersButton();
+                ApplyTextSize();
+            };
             Unloaded += (s, e) => _overlay.Changed -= OnOverlayChanged;
 
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             PreviewKeyDown += OnPreviewKeyDown;
+            SizeChanged += (s, e) => ArrangeParts();
+            ArrangeParts();
         }
 
         public PaneViewModel ViewModel { get; }
@@ -49,24 +55,150 @@ namespace Stickies.UI
 
         public ThemeManager Theme => _theme;
 
+        /// <summary>How the list and the issue are placed for the pane's present size.</summary>
+        public PaneArrangement Arrangement { get; private set; } = PaneArrangement.Stacked;
+
+        /// <summary>Where <see cref="PaneWindow"/> puts its window buttons; they take the pane's styles and appearance.</summary>
+        internal StackPanel CaptionButtons => WindowButtons;
+
         /// <summary>Asks for a folder; returns null when cancelled. Replaceable so the harness can answer.</summary>
         public Func<string> PickFolder { get; set; } = ShowFolderDialog;
 
-        // ------------------------------------------------------------------ list and issue
+        // ------------------------------------------------------------------ issue
 
         private void OnViewModelPropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName != nameof(PaneViewModel.Editor)) return;
+            // Between two issues only the text changes; the places are set when the first one opens and the last one closes.
+            if (e.PropertyName == nameof(PaneViewModel.HasEditor)) ArrangeParts();
+            if (e.PropertyName != nameof(PaneViewModel.Editor) || ViewModel.Editor == null) return;
 
-            // The issue takes the lower part of the pane; the splitter between them is the user's to move.
-            var hasEditor = ViewModel.HasEditor;
-            ListRow.Height = new GridLength(1, GridUnitType.Star);
-            EditorRow.Height = hasEditor ? new GridLength(1.4, GridUnitType.Star) : new GridLength(0);
-            EditorRow.MinHeight = hasEditor ? 160 : 0;
-
-            if (ViewModel.Editor != null && ViewModel.Editor.IsNew)
-                Dispatcher.BeginInvoke(new Action(() => { TitleBox.Focus(); Keyboard.Focus(TitleBox); }), DispatcherPriority.Input);
+            EditorScroll.ScrollToTop();
+            if (ViewModel.Editor.IsNew) FocusTitle();
+            // The list may have become lower, or the issue was opened from its marker: keep its row in sight.
+            Dispatcher.BeginInvoke(new Action(() => { if (ViewModel.Selected != null) IssueList.ScrollIntoView(ViewModel.Selected); }), DispatcherPriority.Loaded);
         }
+
+        private void Edit_Click(object sender, RoutedEventArgs e) => FocusTitle();
+
+        private void FocusTitle() =>
+            Dispatcher.BeginInvoke(new Action(() => { TitleBox.Focus(); Keyboard.Focus(TitleBox); }), DispatcherPriority.Input);
+
+        // ------------------------------------------------------------------ layout
+
+        /// <summary>Windows "Text size": scales the whole pane, because WPF does not follow that setting on its own.</summary>
+        private void ApplyTextSize()
+        {
+            var scale = ThemeManager.TextScaleFactor;
+            if (Math.Abs(scale - _textScale) < 0.001) return;
+            _textScale = scale;
+            Root.LayoutTransform = Math.Abs(scale - 1) < 0.001 ? Transform.Identity : new ScaleTransform(scale, scale);
+            ArrangeParts();
+        }
+
+        private double _textScale = 1;
+
+        /// <summary>
+        /// Places the list and the issue for the pane's size: one above the other when it is docked at the side, side by side
+        /// when it is wide (docked at the bottom, a large window), one at a time when there is no room for both.
+        /// </summary>
+        private void ArrangeParts()
+        {
+            // Before the first layout pass there is no size yet: assume the usual tall, narrow pane.
+            var width = ActualWidth > 0 ? ActualWidth / _textScale : 380;
+            var height = ActualHeight > 0 ? ActualHeight / _textScale : 800;
+            Arrangement = PaneLayout.Choose(width, height);
+            var hasEditor = ViewModel.HasEditor;
+            var wide = Arrangement == PaneArrangement.SideBySide;
+            var single = Arrangement == PaneArrangement.OneAtATime;
+
+            var low = PaneLayout.IsLow(height);
+            HeaderRow.Height = new GridLength(low ? 40 : 52);
+            Identity.Orientation = low ? Orientation.Horizontal : Orientation.Vertical;
+            ModelCaption.Margin = new Thickness(low ? 8 : 0, low ? 2 : 0, 0, 0);
+
+            var none = new GridLength(0);
+            var all = new GridLength(1, GridUnitType.Star);
+            var prefs = _theme.Preferences;
+
+            var stacked = Arrangement == PaneArrangement.Stacked && hasEditor;
+            var share = PaneLayout.Share(prefs.ListShareStacked);
+            ListRow.Height = single && hasEditor ? none : stacked ? new GridLength(share, GridUnitType.Star) : all;
+            ListRow.MinHeight = stacked ? PaneLayout.MinListHeight : 0;
+            EditorRow.Height = stacked ? new GridLength(1 - share, GridUnitType.Star) : single && hasEditor ? all : none;
+            EditorRow.MinHeight = stacked ? PaneLayout.MinIssueHeight : 0;
+
+            share = PaneLayout.Share(prefs.ListShareWide);
+            ListColumn.Width = wide ? new GridLength(share, GridUnitType.Star) : all;
+            ListColumn.MinWidth = wide ? PaneLayout.MinListWidth : 0;
+            EditorColumn.Width = wide ? new GridLength(1 - share, GridUnitType.Star) : none;
+            EditorColumn.MinWidth = wide ? PaneLayout.MinIssueWidth : 0;
+
+            foreach (var part in new FrameworkElement[] { EditorPart, NoIssueOpen })
+            {
+                Grid.SetRow(part, wide ? 0 : 2);
+                Grid.SetColumn(part, wide ? 2 : 0);
+                part.Margin = new Thickness(0, wide || single ? 10 : 0, 0, 0);
+            }
+            ListPart.Visibility = single && hasEditor ? Visibility.Collapsed : Visibility.Visible;
+            NoIssueOpen.Visibility = wide && !hasEditor ? Visibility.Visible : Visibility.Collapsed;
+
+            PartsSplitter.Visibility = wide || stacked ? Visibility.Visible : Visibility.Collapsed;
+            PartsSplitter.ResizeDirection = wide ? GridResizeDirection.Columns : GridResizeDirection.Rows;
+            Grid.SetRow(PartsSplitter, wide ? 0 : 1);
+            Grid.SetColumn(PartsSplitter, wide ? 1 : 0);
+            PartsSplitter.Width = wide ? 12 : double.NaN;
+            PartsSplitter.Height = wide ? double.NaN : 12;
+            PartsSplitter.HorizontalAlignment = HorizontalAlignment.Stretch;
+            PartsSplitter.VerticalAlignment = VerticalAlignment.Stretch;
+            PartsSplitter.Cursor = wide ? Cursors.SizeWE : Cursors.SizeNS;
+
+            // Little height but plenty of width: the next step stands beside the issue instead of under it.
+            var beside = low && wide;
+            DockPanel.SetDock(ActionBar, beside ? Dock.Right : Dock.Bottom);
+            ActionBar.MaxWidth = beside ? 150 : double.PositiveInfinity;
+            ActionBar.BorderThickness = beside ? new Thickness(1, 0, 0, 0) : new Thickness(0, 1, 0, 0);
+            DockPanel.SetDock(SaveButton, beside ? Dock.Top : Dock.Left);
+            DockPanel.SetDock(CancelButton, beside ? Dock.Top : Dock.Left);
+            DockPanel.SetDock(DiscardButton, beside ? Dock.Top : Dock.Right);
+
+            BackButton.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
+            CloseButton.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
+
+            // One filled button at a time: with an issue open that is its next step.
+            AddButton.Style = (Style)FindResource(hasEditor ? "Button.Secondary" : "Button.Primary");
+        }
+
+        private void PartsSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+        {
+            if (Arrangement == PaneArrangement.SideBySide)
+                _theme.Preferences.ListShareWide = PaneLayout.Share(ListColumn.ActualWidth / (ListColumn.ActualWidth + EditorColumn.ActualWidth));
+            else
+                _theme.Preferences.ListShareStacked = PaneLayout.Share(ListRow.ActualHeight / (ListRow.ActualHeight + EditorRow.ActualHeight));
+            _theme.Save();
+        }
+
+        /// <summary>A wide list has the statuses next to the search, a narrow one leaves the counts out.</summary>
+        private void ListPart_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!e.WidthChanged) return;
+            var width = e.NewSize.Width;
+            var oneRow = width >= PaneLayout.ToolbarInOneRow;
+            ScopeColumn.Width = new GridLength(oneRow ? 290 : 0);
+            Grid.SetRow(ScopeBar, oneRow ? 0 : 1);
+            Grid.SetColumn(ScopeBar, oneRow ? 1 : 0);
+            Grid.SetColumnSpan(ScopeBar, oneRow ? 1 : 2);
+            ScopeBar.Margin = oneRow ? new Thickness(10, 0, 0, 0) : new Thickness(0, 8, 0, 0);
+
+            var counts = width >= PaneLayout.CountsFit ? Visibility.Visible : Visibility.Collapsed;
+            ActiveCountText.Visibility = ResolvedCountText.Visibility = ClosedCountText.Visibility = AllCountText.Visibility = counts;
+        }
+
+        private void EditorPart_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (e.WidthChanged) OpenViewText.Visibility = e.NewSize.Width >= PaneLayout.ButtonTextFits ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ------------------------------------------------------------------ list
 
         private void IssueList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
@@ -99,8 +231,8 @@ namespace Stickies.UI
 
         /// <summary>
         /// Shortcuts while the panel has focus: Ctrl+F search, Ctrl+Enter save the issue (or post the comment being
-        /// typed), Esc clear the search / close the issue (unsaved text is kept), F5 reload, Enter open the issue's view
-        /// (in the list). Ctrl+S and Ctrl+N are avoided: Revit could also act on them (save the model, new project).
+        /// typed), Esc clear the search / leave the fields / close the issue (unsaved text is kept), F5 reload, Enter open the
+        /// issue's view (in the list). Ctrl+S and Ctrl+N are avoided: Revit could also act on them (save the model, new project).
         /// </summary>
         private void OnPreviewKeyDown(object sender, KeyEventArgs e)
         {
@@ -152,11 +284,23 @@ namespace Stickies.UI
                 : "Cards are on, but show only while markers are shown";
         }
 
-        private void UpdateThemeButton()
+        private void Menu_Click(object sender, RoutedEventArgs e)
         {
-            ThemeIcon.Kind = _theme.IsDarkMode ? PackIconKind.WeatherNight : PackIconKind.WhiteBalanceSunny;
-            ThemeButton.ToolTip = _theme.IsDarkMode ? "Dark appearance (click for light)" : "Light appearance (click for dark)";
+            PaneMenu.PlacementTarget = MenuButton;
+            PaneMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            PaneMenu.IsOpen = true;
         }
+
+        private void Menu_Opened(object sender, RoutedEventArgs e)
+        {
+            ThemeItem.Header = _theme.IsDarkMode ? "Light appearance" : "Dark appearance";
+            ThemeIcon.Kind = _theme.IsDarkMode ? PackIconKind.WhiteBalanceSunny : PackIconKind.WeatherNight;
+            OpenFolderItem.IsEnabled = ReloadItem.IsEnabled = Session.IsConnected;
+            OpenFolderItem.ToolTip = Session.FolderPath;
+            ChangeFolderItem.IsEnabled = Session.IsConnected || Session.NeedsFolder || Session.HasError;
+        }
+
+        private void Reload_Click(object sender, RoutedEventArgs e) => Session.Reload();
 
         private void ToggleMarkers_Click(object sender, RoutedEventArgs e) => _overlay.Toggle();
 

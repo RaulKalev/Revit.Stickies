@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Session;
 
@@ -36,6 +37,12 @@ namespace Stickies.UI.ViewModels
 
         public static string Priority(IssuePriority priority) =>
             priority == IssuePriority.High ? "High" : priority == IssuePriority.Low ? "Low" : "Normal";
+
+        /// <summary>"for you", "for joonas", or "by mari" when nobody has the issue.</summary>
+        public static string Who(Issue issue, string me) =>
+            string.IsNullOrWhiteSpace(issue.Assignee) ? "by " + You(issue.Author, me) : "for " + You(issue.Assignee, me);
+
+        public static string You(string person, string me) => IssueQuery.SameUser(person, me) ? "you" : person;
 
         /// <summary>"just now", "5 min ago", "3 h ago", "yesterday", "Mon 09:30", "14 Oct", "14 Oct 2025".</summary>
         public static string When(DateTimeOffset at, DateTimeOffset now)

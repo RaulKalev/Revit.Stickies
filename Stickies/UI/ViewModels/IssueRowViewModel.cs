@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Session;
 using Stickies.UI.Mvvm;
@@ -12,17 +12,29 @@ namespace Stickies.UI.ViewModels
         private TargetState _target;
         private bool _hasDraft;
 
-        public IssueRowViewModel(Issue issue, DateTimeOffset now)
+        public IssueRowViewModel(Issue issue, DateTimeOffset now, string me)
         {
             Issue = issue;
-            Now = now;
+            Who = Display.Who(issue, me);
+            IsForMe = !issue.IsDone && IssueQuery.SameUser(issue.Assignee, me);
+            When = Display.When(issue.Modified, now);
         }
 
         public Issue Issue { get; }
-        private DateTimeOffset Now { get; }
+
+        /// <summary>"for you", "for joonas", or "by mari" when nobody has the issue.</summary>
+        public string Who { get; }
+
+        /// <summary>Waiting for this user: stands out in the list.</summary>
+        public bool IsForMe { get; }
+
+        /// <summary>When it was last changed: "2 h ago".</summary>
+        public string When { get; }
 
         public string Id => Issue.Id;
-        public string NumberText => Issue.Number.HasValue ? "#" + Issue.Number.Value : null;
+
+        /// <summary>The number on the issue's marker in the views.</summary>
+        public string NumberText => Issue.Number?.ToString();
         public string Title => string.IsNullOrWhiteSpace(Issue.Title) ? "(untitled)" : Issue.Title;
         public IssueStatus Status => Issue.Status;
         public string StatusText => Display.Status(Issue.Status);
@@ -33,18 +45,6 @@ namespace Stickies.UI.ViewModels
         public int CommentCount => Issue.Comments?.Count ?? 0;
         public bool HasComments => CommentCount > 0;
 
-        /// <summary>"joonas · 2 h ago" (assignee, else author).</summary>
-        public string Meta
-        {
-            get
-            {
-                var parts = new List<string>();
-                parts.Add(string.IsNullOrWhiteSpace(Issue.Assignee) ? "by " + Issue.Author : "→ " + Issue.Assignee);
-                parts.Add(Display.When(Issue.Modified, Now));
-                return string.Join(" · ", parts);
-            }
-        }
-
         /// <summary>Text was typed into this issue and not saved; opening it brings the text back.</summary>
         public bool HasDraft { get => _hasDraft; set => Set(ref _hasDraft, value); }
 
@@ -52,7 +52,7 @@ namespace Stickies.UI.ViewModels
         public string OtherModelName => !Issue.IsOtherModel ? null : string.IsNullOrWhiteSpace(Issue.Model?.Name) ? "Other model" : Issue.Model.Name;
 
         public string ToolTip =>
-            StatusText + " · " + Display.Priority(Issue.Priority) + " priority" + Environment.NewLine +
+            Title + Environment.NewLine + StatusText + " · " + Display.Priority(Issue.Priority) + " priority" + Environment.NewLine +
             "Created by " + Issue.Author + ", " + Display.Exact(Issue.Created) + Environment.NewLine +
             "Changed " + Display.Exact(Issue.Modified) + Environment.NewLine +
             (Issue.IsArchived ? "Archived (done and unchanged for over a week)" + Environment.NewLine : "") +

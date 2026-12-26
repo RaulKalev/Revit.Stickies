@@ -67,7 +67,9 @@
     <SolidColorBrush x:Key="Row.Alternate" Color="#FFF7F7F9" />
     <SolidColorBrush x:Key="Row.Hover" Color="#0D000000" />
     <SolidColorBrush x:Key="Row.Selected" Color="#33007AFF" />
-    <SolidColorBrush x:Key="Row.SelectedInactive" Color="#14000000" />
+    <SolidColorBrush x:Key="Row.SelectedInactive" Color="#1F007AFF" />
+    <!--  Only high contrast draws an edge, where a tint would hide the text  -->
+    <SolidColorBrush x:Key="Row.SelectedEdge" Color="#00000000" />
 
     <!--  Status  -->
     <SolidColorBrush x:Key="Status.Ok" Color="#FF1B8A3A" />
@@ -81,9 +83,15 @@
     <SolidColorBrush x:Key="Status.Neutral" Color="#FF6E6E75" />
     <SolidColorBrush x:Key="Status.Neutral.Subtle" Color="#12000000" />
 
-    <!--  Legacy keys used by the shared title bar  -->
-    <SolidColorBrush x:Key="PrimaryBackgroundBrush" Color="#FFF3F3F5" />
-    <SolidColorBrush x:Key="ForegroundBrush" Color="#FF1D1D1F" />
-    <SolidColorBrush x:Key="IconBrush" Color="#FF3A3A40" />
+    <!--
+        Numbered discs of the list, in the colours of the markers in the views (MarkerInfo.StatusColor). Resolved and
+        closed are a shade deeper and "in progress" has dark digits, so the small number stays readable.
+    -->
+    <SolidColorBrush x:Key="Marker.Open" Color="#FF0A84FF" />
+    <SolidColorBrush x:Key="Marker.InProgress" Color="#FFFF9F0A" />
+    <SolidColorBrush x:Key="Marker.Resolved" Color="#FF1F9D41" />
+    <SolidColorBrush x:Key="Marker.Closed" Color="#FF7C7C82" />
+    <SolidColorBrush x:Key="Marker.Text" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Marker.InProgress.Text" Color="#FF1D1D1F" />
 
 </ResourceDictionary>

@@ -34,7 +34,12 @@ To remove it, double-click **Uninstall.cmd**. To update, install the new package
 
 ## Getting started
 
-Click **Stickies** on the ribbon to open the Stickies pane. You can dock it anywhere, like any other Revit panel.
+Click **Stickies** on the ribbon to open the Stickies pane. You can dock it anywhere, like any other Revit panel, and it
+arranges itself to fit. At the side of the screen the open note sits under the list, at the bottom it sits next to the
+list, and in a small pane it takes the list's place until you go back. Drag the line between the two to give either
+one more room. Stickies remembers it.
+
+<img src="docs/images/docked-at-the-bottom.png" width="880" alt="The pane docked at the bottom, with the issue beside the list">
 
 The first time you open a project, Stickies asks where to keep its notes. Pick **Create next to the model** and a
 `_stickies` folder is made next to the model file. For a workshared model, that's next to the central file. Everyone
@@ -56,17 +61,19 @@ there was none). Anyone who
 **double-clicks** the note later gets exactly that view back.
 
 You can look at another note, or switch to another project, before you've finished writing. Stickies keeps what you
-typed. A new note waits in a line above the list (**Continue** opens it again, the bin throws it away), and a note with
-unsaved changes gets a pencil. Unfinished text is kept until you close Revit.
+typed. A new note waits in a line above the list (**Continue** opens it again, the bin throws it away, and **Undo**
+brings it back if that was a mistake), and a note with unsaved changes says **Not saved**. Unfinished text is kept until
+you close Revit.
 
 <img src="docs/images/new-issue.png" width="300" alt="Adding a new issue">
 
 ## Working through notes
 
-- **Click** a note to read it, edit it or add a comment.
+- **Click** a note to read it or add a comment. The **pencil** changes its title, details, priority or assignee.
 - **Double-click** a note (or press Enter) to jump to its view.
-- Move it along with **Start**, **Resolve** and **Reopen**. Whoever created a note **closes** it once they've checked
-  the fix.
+- Move it along with the buttons under the open note, which are always in sight: **Start**, **Resolve** and **Reopen**.
+  Whoever created a note **closes** it once they've checked the fix.
+- Each line in the list shows the note's number in the colour of its marker, its status, and who it's for. Notes assigned to you say **for you**.
 - A note made in a 3D view opens in a 3D view of your own, named *Stickies - (your Revit user name)*, which looks the
   same. The view it was made in stays as its owner left it. Stickies makes your view the first time it's needed, and
   you can delete it whenever you like.
@@ -99,8 +106,9 @@ exported.
 ## Finding notes
 
 Search by any word in a note, its comments, the view name or a person. Switch between **Active**, **Resolved**,
-**Closed** and **All**. The filter button narrows the list by priority, author or assignee, and sorts it. The
-markers in your views follow the same filter.
+**Closed** and **All**; each shows how many notes it holds. The filter button narrows the list by priority, author or
+assignee, and sorts it. While a filter is on, a line above the list says which. The markers in your views follow the same
+filter.
 
 <img src="docs/images/filters.png" width="260" alt="Filters and sort">
 
@@ -116,8 +124,8 @@ someone else just changed, Stickies won't overwrite their change. It tells you, 
 
 ## Light or dark
 
-Switch between dark and light with the button in the top corner of the pane. The ribbon icon follows Revit's own
-theme.
+Switch between dark and light in the **⋯** menu at the top of the pane. The ribbon icon follows Revit's own theme. The
+pane also follows Windows' high contrast, text size and animation settings.
 
 <img src="docs/images/light-appearance.png" width="300" alt="Light appearance">
 
@@ -134,6 +142,8 @@ P123 School/            the project's Dropbox folder, next to the model
 
 Each note is a plain JSON file, so the folder can be backed up, synced or read by other tools. The format is
 described in [docs/DATA-FORMAT.md](docs/DATA-FORMAT.md).
+
+The **⋯** menu at the top of the pane opens the folder, or switches this model to another one.
 
 **Several models in one folder.** Models next to each other, such as `P123_EN.rvt` and `P123_EL.rvt`, share one
 `_stickies` folder. You see the notes made in the model you have open. If the folder has notes from other models, the
@@ -157,7 +167,7 @@ While the Stickies pane has focus:
 | Ctrl+F | Search |
 | Enter | Open the selected note's view |
 | Ctrl+Enter | Save the open note, or post the comment you are typing |
-| Esc | Clear the search, or close the open note (what you typed is kept) |
+| Esc | Clear the search, stop editing, or close the open note (what you typed is kept) |
 | F5 | Reload the notes |
 
 ## Status
@@ -177,7 +187,9 @@ dotnet test Tests/Stickies.Core.Tests -c Release
   merged DLL each. Local builds go to `%UserProfile%\Desktop\DevDlls\Stickies\`. Set `StickiesUseDefaultOutput=true`
   to use `bin\` instead.
 - `Stickies.Core` holds the data format and rules, with no Revit dependency. It is unit tested.
-- `Tests/UiHarness` runs the real pane outside Revit and writes screenshots to `Tests/UiHarness/out/`.
+- `Tests/UiHarness` runs the real pane outside Revit, checks it, and writes screenshots to `Tests/UiHarness/out/`.
+  Set `STICKIES_HARNESS_SCALE=2` for README screenshots.
+- [docs/design.md](docs/design.md) describes how the pane looks and arranges itself, and the rules to keep.
 - `Tools/Build-Release.ps1` builds both versions and packs `artifacts/Stickies-<version>.zip` with the installer
   (`Deploy/Install.cmd`, `Uninstall.cmd`, `Install-Stickies.ps1`).
 - Hot reload (ricaun AppLoader) works for everything except `Stickies/Shell/PaneShell.cs`, which needs a Revit
