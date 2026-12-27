@@ -57,9 +57,11 @@ namespace Stickies.Session
 
         /// <param name="me">The Windows user name notes are written under (default: whoever is signed in).</param>
         /// <param name="myName">Finds this user's real name; called off the UI thread, once.</param>
+        /// <param name="web">The copy of the notes on the web, when there may be one.</param>
         public MarkupSession(Dispatcher dispatcher, OverlayState overlay, LocalSettingsStore settingsStore = null,
-            string me = null, Func<string> myName = null)
+            string me = null, Func<string> myName = null, WebCopy web = null)
         {
+            Web = web;
             Me = me ?? Environment.UserName;
             _myName = new Lazy<string>(myName ?? WindowsUser.RealName);
             _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
@@ -78,6 +80,9 @@ namespace Stickies.Session
 
         /// <summary>This user, as written in notes and comments.</summary>
         public string Me { get; }
+
+        /// <summary>The copy of the notes on the web (null when this session has none).</summary>
+        public WebCopy Web { get; }
 
         /// <summary>The project's people and their real names.</summary>
         public PeopleBook People { get; private set; } = PeopleBook.Empty;
@@ -339,6 +344,7 @@ namespace Stickies.Session
             SetIssues(new Issue[0]);
             People = PeopleBook.Empty;
             _skipped = new SkippedFile[0];
+            Web?.FolderClosed();
         }
 
         /// <summary>
@@ -390,6 +396,7 @@ namespace Stickies.Session
                 foreach (var s in _skipped) AppLog.Warn("Skipped " + s.Path + ": " + s.Reason);
                 RefreshAll();
                 IssuesChanged?.Invoke(this, EventArgs.Empty);
+                Web?.NotesShown(store.Folder, _all); // last: the list is on the screen, and nothing waits for the web
             })));
         }
 
@@ -404,11 +411,25 @@ namespace Stickies.Session
             if (outcome == SaveOutcome.Saved && ReferenceEquals(store, _store))
             {
                 issue.IsOtherModel = _all.Any(i => i.Id == issue.Id && i.IsOtherModel);
-                SetIssues(_all.Where(i => i.Id != issue.Id).Concat(new[] { issue }).ToList());
-                RefreshAll();
-                IssuesChanged?.Invoke(this, EventArgs.Empty);
+                Saved(issue);
             }
             return outcome;
+        }
+
+        private void Saved(Issue issue)
+        {
+            SetIssues(_all.Where(i => i.Id != issue.Id).Concat(new[] { issue }).ToList());
+            RefreshAll();
+            IssuesChanged?.Invoke(this, EventArgs.Empty);
+            Web?.NotesShown(_store.Folder, _all, issue.Id);
+        }
+
+        /// <summary>Brings back an issue that was just deleted.</summary>
+        public async Task RestoreAsync(Issue issue)
+        {
+            var store = _store ?? throw new InvalidOperationException("No Stickies folder is connected.");
+            await Task.Run(() => store.Restore(issue, DateTimeOffset.Now));
+            if (ReferenceEquals(store, _store)) Saved(issue);
         }
 
         /// <summary>Deletes an issue, unless somebody changed it since (<see cref="SaveOutcome.Conflict"/>).</summary>
@@ -421,6 +442,7 @@ namespace Stickies.Session
                 SetIssues(_all.Where(i => i.Id != issue.Id).ToList());
                 RefreshAll();
                 IssuesChanged?.Invoke(this, EventArgs.Empty);
+                Web?.NotesShown(store.Folder, _all, issue.Id);
             }
             return outcome;
         }
@@ -509,6 +531,7 @@ namespace Stickies.Session
         {
             _overlay.Changed -= OnOverlayChanged;
             Disconnect();
+            Web?.Dispose();
         }
     }
 }

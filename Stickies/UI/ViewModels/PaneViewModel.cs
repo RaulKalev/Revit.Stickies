@@ -40,6 +40,7 @@ namespace Stickies.UI.ViewModels
             _markers = markers;
             People = new PeopleViewModel(session.Me);
             _clock = clock ?? (() => DateTimeOffset.Now);
+            Web = new WebCardViewModel(session.Web, () => new[] { Session.FolderPath, Session.ModelTitle }, _clock);
 
             AddIssueCommand = new RelayCommand(AddIssue, () => Session.IsConnected && !_isCapturing && (_editor == null || !_editor.IsNew));
             OpenViewCommand = new RelayCommand(p => OpenView(p as IssueRowViewModel ?? _selected), p => (p as IssueRowViewModel ?? _selected) != null);
@@ -75,6 +76,9 @@ namespace Stickies.UI.ViewModels
 
         public MarkupSession Session { get; }
         public PeopleViewModel People { get; }
+
+        /// <summary>The notes' copy on the web.</summary>
+        public WebCardViewModel Web { get; }
 
         public ICommand AddIssueCommand { get; }
         public ICommand OpenViewCommand { get; }
@@ -154,6 +158,13 @@ namespace Stickies.UI.ViewModels
         {
             if (_editor != null) CloseEditorCommand.Execute(null);
             ShowTips = true;
+        }
+
+        /// <summary>From the menu or the line under the list: the card about the web copy, in sight whatever is open.</summary>
+        public void OpenWeb()
+        {
+            if (_editor != null) CloseEditorCommand.Execute(null);
+            Web.IsOpen = true;
         }
 
         // ------------------------------------------------------------------ selection and editor
@@ -304,7 +315,7 @@ namespace Stickies.UI.ViewModels
             _undo = async () =>
             {
                 if (!ReferenceEquals(store, Session.Store)) return;
-                try { await Session.SaveAsync(note, null); }
+                try { await Session.RestoreAsync(note); }
                 catch (Exception ex)
                 {
                     AppLog.Error("Bringing a deleted note back failed", ex);

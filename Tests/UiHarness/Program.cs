@@ -17,6 +17,8 @@ using MaterialDesignThemes.Wpf;
 using Stickies.Core.Issues;
 using Stickies.Core.Models;
 using Stickies.Core.Store;
+using Stickies.Core.Web;
+using Stickies.Infrastructure;
 using Stickies.Overlay;
 using Stickies.Session;
 using Stickies.UI;
@@ -716,8 +718,10 @@ namespace Stickies.UiHarness
             Pump();
             Check(ReferenceEquals(shellHost.Content, reloaded) && reloaded.IsVisible, "closing the window hands the panel back to the pane");
 
+            CaptureMenuItems(reloaded);
             Measure(dispatcher, work, shellHost);
             reloadedSession.Dispose();
+            WebCopy(dispatcher, work, window, shellHost);
             window.Close();
 
             SaveImage(RibbonPreview(), "ribbon_buttons.png");
@@ -811,6 +815,183 @@ namespace Stickies.UiHarness
                                " ms, first issue opened " + (opened - listed) + " ms, search " + (searched - opened) + " ms");
                 session.Dispose();
             }
+        }
+
+        private static void CaptureMenuItems(MarkupPane pane) =>
+            Check(((MenuItem)pane.FindName("WebItem")).Visibility == Visibility.Collapsed && !Shown(pane, "WebLine"), "web: without it nothing about it shows");
+
+        /// <summary>The notes' copy on the web, from the first click to the last, with a made-up web page.</summary>
+        private static void WebCopy(Dispatcher dispatcher, string work, Window window, ContentControl host)
+        {
+            var project = Path.Combine(work, "Dropbox", "Rebase 5 koolimaja");
+            var folder = new MarkupFolder(Path.Combine(project, "_stickies"));
+            var store = new IssueStore(folder);
+            store.Initialize(new MarkupProject { ModelGuid = "web", ProjectName = "R5_EN" });
+            new PeopleStore(folder).Register("mari", "Mari Mets");
+            var now = DateTimeOffset.Now;
+            store.Save(Issue("Cable tray crosses the duct", Me, IssueStatus.Open, IssuePriority.High, "mari", now.AddDays(-2), 1));
+            store.Save(Issue("Reader on the wrong side of the door", "mari", IssueStatus.InProgress, IssuePriority.Normal, Me, now.AddDays(-1), 2));
+            store.Save(Issue("Camera behind the lamp", "mari", IssueStatus.Resolved, IssuePriority.Normal, Me, now.AddHours(-3), 3));
+
+            var web = new FakeWeb();
+            web.Projects.AddRange(new[] { "Lasteaed Päikesekiir", "Rebase tn 5 koolimaja", "Tartu mnt 80 büroohoone" }.Select((n, i) => new WebProject { Id = "p" + i, Name = n, Mine = i == 1 }));
+            var accounts = new WebAccountStore(Path.Combine(work, "AppData", "web.json"), WindowsSecret.Protect, WindowsSecret.Unprotect);
+            var timing = new WebSyncTiming
+            {
+                First = TimeSpan.FromMilliseconds(100), Own = TimeSpan.FromMilliseconds(100), Others = TimeSpan.FromMilliseconds(300), OthersSpread = TimeSpan.Zero,
+                Retry = new[] { TimeSpan.FromMilliseconds(400) }
+            };
+            var settings = new LocalSettingsStore(Path.Combine(work, "AppData", "web"));
+            var model = new ActiveModel { Title = "R5_EN", ModelGuid = "web", ModelPath = Path.Combine(project, "R5_EN.rvt"), DocumentKey = "web" };
+            MarkupSession NewSession() => new MarkupSession(dispatcher, new OverlayState(), settings, Me, () => MyName,
+                new WebCopy(dispatcher, accounts, Me, "0.6.0", (address, key) => web, timing));
+            MarkupPane Open(MarkupSession s)
+            {
+                var p = new MarkupPane(new OverlayState(), s, new FakeRevitHost(dispatcher), new FakeMarkerSink());
+                if (!p.Theme.IsDarkMode) p.Theme.ToggleTheme();
+                host.Content = p;
+                s.SetModel(model);
+                WaitFor(() => p.ViewModel.Rows.Count == s.IssueCount && s.IssueCount > 0);
+                return p;
+            }
+            string Text(MarkupPane p) => p.ViewModel.Web.LineText;
+
+            window.Width = 380;
+            window.Height = 820;
+            var session = NewSession();
+            var pane = Open(session);
+            var vm = pane.ViewModel;
+            Check(!Shown(pane, "WebLine") && !File.Exists(folder.WebFile), "web: until this computer is connected nothing about it shows");
+            CaptureMenu(pane, "MenuButton", "40_web_menu_dark.png");
+            Choose(pane, "WebItem");
+            Check(Shown(pane, "WebCard") && Shown(pane, "CodeBox") && Shown(pane, "IssueList") && !vm.Web.ConnectCommand.CanExecute(null), "web: the menu opens the card, which asks for the code");
+            Capture(pane, "41_web_code_dark.png");
+            vm.Web.CodeText = "something else";
+            Click(pane, "Connect");
+            Check(vm.Web.Error != null && vm.Web.Error.Contains("not a whole code"), "web: a wrong paste is explained");
+            Capture(pane, "42_web_wrong_code_dark.png");
+            web.IsAway = true;
+            vm.Web.CodeText = FakeWeb.CodeText;
+            Click(pane, "Connect");
+            Check(WaitFor(() => vm.Web.Error != null && !vm.Web.IsBusy) && vm.Web.Error.Contains("cannot be reached") && vm.Web.CodeText != null, "web: no network is explained, and the code stays");
+            web.IsAway = false;
+            Click(pane, "Connect");
+            Check(WaitFor(() => vm.Web.ShowsChoice && vm.Web.Projects.Count == 3 && !vm.Web.IsBusy), "web: connected, and asks for the project");
+            Check(vm.Web.Project?.Name == "Rebase tn 5 koolimaja", "web: the project of the folder's name stands ready (" + vm.Web.Project?.Name + ")");
+            Check(File.ReadAllText(Path.Combine(work, "AppData", "web.json")).IndexOf(web.Key, StringComparison.Ordinal) < 0, "web: this computer's key is not on disk in the open");
+            Check(web.Notes.Count == 0 && !File.Exists(folder.WebFile), "web: nothing is sent before the project is chosen");
+            Capture(pane, "43_web_project_dark.png");
+            Click(pane, "Not now");
+            Check(!Shown(pane, "WebCard") && !Shown(pane, "WebLine"), "web: not now means not now");
+            Choose(pane, "WebItem");
+            Check(WaitFor(() => vm.Web.Project != null && !vm.Web.IsBusy), "web: the menu brings the question back");
+            Click(pane, "Show the notes there");
+            Check(WaitFor(() => { lock (web) return web.Notes.Count == 3; }) && WaitFor(() => vm.Web.ShowsState && vm.Web.Text.StartsWith("Up to date")), "web: every note is sent (" + web.Notes.Count + ")");
+            Check(WebLink.Load(folder)?.Project.Name == "Rebase tn 5 koolimaja" && WebLink.Load(folder).LinkedBy == Me, "web: the folder knows its project, for everyone");
+            Capture(pane, "44_web_state_dark.png");
+            pane.Theme.ToggleTheme();
+            Capture(pane, "45_web_state_light.png");
+            pane.Theme.ToggleTheme();
+            Click(pane, "Close");
+            Check(!Shown(pane, "WebCard") && Shown(pane, "WebLine") && Text(pane) == "Also in Taskboard", "web: afterwards only a quiet line is left");
+            Capture(pane, "46_web_line_dark.png");
+
+            // Work goes on as before; the web follows.
+            vm.Selected = vm.Rows.First(r => r.Issue.Number == 2);
+            Pump();
+            Click(pane, "Resolve");
+            var second = vm.Rows.Select(r => r.Issue).Concat(session.Issues).First(i => i.Number == 2).Id;
+            Check(WaitFor(() => { lock (web) return web.Notes[second].Status == IssueStatus.Resolved; }), "web: a changed note follows by itself");
+            var third = session.Issues.First(i => i.Number == 3);
+            session.DeleteAsync(third).Wait(0);
+            Check(WaitFor(() => { lock (web) return web.Deleted.ContainsKey(third.Id) && !web.Notes.ContainsKey(third.Id); }), "web: a deleted note goes there too");
+            var back = session.RestoreAsync(third);
+            Check(WaitFor(() => back.IsCompleted) && WaitFor(() => { lock (web) return web.Notes.ContainsKey(third.Id); }), "web: and comes back with Undo");
+            File.Delete(folder.IssuePath(third.Id));
+            Check(WaitFor(() => session.IssueCount == 2), "web: a file goes missing");
+            Thread.Sleep(600);
+            Pump();
+            Check(web.Notes.ContainsKey(third.Id), "web: its card stays, because nobody deleted the note");
+
+            // The web is slow, then away: nobody waits.
+            web.Slow = TimeSpan.FromSeconds(3);
+            var note = Issue("Added while the web sleeps", Me, IssueStatus.Open, IssuePriority.Normal, null, now, 4);
+            var watch = Stopwatch.StartNew();
+            var saving = session.SaveAsync(note, null);
+            Check(WaitFor(() => saving.IsCompleted && vm.Rows.Any(r => r.Id == note.Id)) && watch.ElapsedMilliseconds < 1500, "web: a slow web does not slow down saving (" + watch.ElapsedMilliseconds + " ms)");
+            web.IsAway = true;
+            web.Slow = TimeSpan.FromMilliseconds(20);
+            Check(WaitFor(() => session.Web.Stage == WebStage.Waiting) && Text(pane).StartsWith("Taskboard cannot be reached"), "web: away is said in one line");
+            vm.Selected = null;
+            Capture(pane, "47_web_away_dark.png");
+            web.IsAway = false;
+            Check(WaitFor(() => { lock (web) return web.Notes.ContainsKey(note.Id); }) && WaitFor(() => session.Web.Stage == WebStage.Copying), "web: it catches up by itself");
+            session.Dispose();
+
+            // The next start of Revit: nothing to type.
+            session = NewSession();
+            pane = Open(session);
+            vm = pane.ViewModel;
+            Check(WaitFor(() => Text(pane) == "Also in Taskboard"), "web: after a restart it goes on by itself");
+
+            // A copied folder does not write into the old project.
+            var copied = new MarkupFolder(Path.Combine(work, "Dropbox", "Päikesekiir", "_stickies"));
+            new IssueStore(copied).Initialize(new MarkupProject { ModelGuid = "web2", ProjectName = "LA_EN" });
+            File.Copy(folder.WebFile, copied.WebFile);
+            new IssueStore(copied).Save(Issue("Left over from the other project", Me, IssueStatus.Open, IssuePriority.Normal, null, now, 1));
+            session.SetModel(new ActiveModel { Title = "LA_EN", ModelGuid = "web2", ModelPath = Path.Combine(work, "Dropbox", "Päikesekiir", "LA_EN.rvt"), DocumentKey = "web2" });
+            Check(WaitFor(() => session.Web.Stage == WebStage.ChooseProject) && Text(pane).StartsWith("These notes are not in"), "web: a copied folder is asked about again");
+            Check(Find(pane, "Choose project") != null, "web: the line offers the choice");
+            Capture(pane, "48_web_not_linked_dark.png");
+            Click(pane, "Choose project");
+            Check(WaitFor(() => vm.Web.Project?.Name == "Lasteaed Päikesekiir"), "web: its own project stands ready (" + vm.Web.Project?.Name + ")");
+            Capture(pane, "49_web_copied_folder_dark.png");
+            Click(pane, "Show the notes there");
+            Check(WaitFor(() => web.Links.Count == 2) && WebLink.Load(copied).FolderId != WebLink.Load(folder).FolderId, "web: and it becomes a folder of its own");
+            vm.Web.IsOpen = false;
+
+            session.SetModel(model);
+            Check(WaitFor(() => session.Web.Stage == WebStage.Copying), "web: back to the first project");
+            Choose(pane, "WebItem");
+            Click(pane, "Another project…");
+            Check(WaitFor(() => vm.Web.Project?.Name == "Rebase tn 5 koolimaja"), "web: changing starts from the present project");
+            Click(pane, "Close");
+            Check(vm.Web.ShowsState, "web: closing the choice goes back");
+            Click(pane, "Stop showing these notes…");
+            Check(Find(pane, "Remove the cards") != null && Find(pane, "Keep them") != null, "web: taking the cards away is asked about");
+            Capture(pane, "50_web_stop_dark.png");
+            Click(pane, "Keep them");
+            Click(pane, "Stop showing these notes…");
+            Click(pane, "Remove the cards");
+            Check(WaitFor(() => web.Links.Count == 1 && !File.Exists(folder.WebFile)) && WaitFor(() => !vm.Web.IsOpen) && session.IssueCount == 3, "web: the cards are gone, the notes stay");
+            Check(!Shown(pane, "WebLine"), "web: and it does not ask again");
+
+            // Somebody takes the computer's key away.
+            Choose(pane, "WebItem");
+            WaitFor(() => vm.Web.Project != null && !vm.Web.IsBusy);
+            Click(pane, "Show the notes there");
+            WaitFor(() => vm.Web.ShowsState && !vm.Web.IsBusy);
+            vm.Web.IsOpen = false;
+            web.Key = "another";
+            session.Reload();
+            var any = session.Issues.First();
+            any.Modified = DateTimeOffset.Now.AddMinutes(1);
+            var changed = session.SaveAsync(any, null);
+            Check(WaitFor(() => changed.IsCompleted && session.Web.Stage == WebStage.Refused) && Text(pane).StartsWith("This computer is no longer connected"), "web: a key taken away is said in one line");
+            Click(pane, "Connect");
+            Check(Shown(pane, "CodeBox"), "web: and can be put right there");
+            Capture(pane, "51_web_refused_dark.png");
+            window.Width = 320;
+            window.Height = 440;
+            Pump();
+            Check(Shown(pane, "WebCard") && Find(pane, "Connect") != null, "web: the card fits a short pane");
+            Capture(pane, "52_web_short_dark.png");
+            window.Width = 1300;
+            window.Height = 260;
+            Pump();
+            Check(Shown(pane, "WebCard"), "web: and a wide, low one");
+            Capture(pane, "53_web_bottom_dark.png");
+            session.Dispose();
         }
 
         /// <summary>The ribbon as Revit shows it: the Stickies icon, Add note and the Markers eye (on, off), dark and light theme.</summary>

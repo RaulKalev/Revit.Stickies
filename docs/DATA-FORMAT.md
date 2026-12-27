@@ -11,6 +11,8 @@ example to load statistics into a database.
     active/                 one file per note: <id>.json
     archive/                done notes, one file per month: YYYY-MM.json (a JSON array of notes)
     people/                 one file per person: <user name>.json
+    web.json                only with a copy on the web: the project the notes belong to there
+    deleted/                only with a copy on the web: one file per deleted note: <id>.json
     compact.lock            present only while a Stickies session is archiving
 ```
 
@@ -109,6 +111,36 @@ projects made from the same template, so it does not identify a project on its o
 Written by that person's own Stickies when they open the project, and again if their name changes. The file name is the user
 name in lower case. `name` is the name Windows knows, and missing when it knows none. Notes keep the user name; the real
 name is only shown.
+
+## The copy on the web: web.json and deleted/&lt;id&gt;.json
+
+Only in folders whose notes are also shown on a web page ([WEB-COPY.md](WEB-COPY.md)). The files here stay the original.
+
+```json
+{
+  "schemaVersion": 1,
+  "folderId": "6f3c1d0a-5f0e-4d1b-9a53-0c8f6d1f2b77",
+  "folderName": "P123 School",
+  "project": { "id": "...", "name": "P123 School" },
+  "linkedBy": "raul",
+  "linkedAt": "2026-12-27T10:00:00+02:00"
+}
+```
+
+`folderId` is what the web copy knows this folder by. `folderName` is the name of the folder that `_stickies` was in when the project
+was chosen. If it no longer fits, the folder was copied or renamed, and Stickies asks for the project again. Nothing in this file
+opens anything.
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "20261014-093012-a3f9c1",
+  "at": "2026-12-27T10:05:00+02:00"
+}
+```
+
+Says that somebody deleted the note on purpose, so that it can be told from a file that is only missing. Removed when the
+note comes back (*Undo*), or after 180 days.
 
 ## How files change
 

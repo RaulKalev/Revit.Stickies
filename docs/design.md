@@ -18,7 +18,8 @@ docked pane and LightCalcs in a large window.
 - **One primary button at a time.** *Add* is the filled button while the list is all there is. Once a note is open, its next
   step is (*Resolve*, *Close note*, *Save*, *Add note*) and *Add* turns secondary.
 - **Undo instead of a question.** Throwing away an unfinished note or deleting a stored one never asks first. The status line
-  offers *Undo*.
+  offers *Undo*. The one exception is taking the notes' cards off the web: that also removes what others added to them there,
+  which Undo could not bring back, so the card asks.
 
 ## Easy for everyone
 
@@ -41,7 +42,8 @@ Stickies is used by people who open it once a month and by people who live in it
 ## The pane, from the top
 
 1. **Header**: the plugin and the model it shows. On the right what views show, in a word (*Markers*, *Cards*, *Hidden*), with a
-   menu to change it, and the **⋯** menu for what is rarely needed: how it works, appearance, the notes' folder, reload.
+   menu to change it, and the **⋯** menu for what is rarely needed: how it works, appearance, the notes on the web, their
+   folder, reload.
    Below it, only when needed, the notice about what to click.
 2. **Search, filter, Add**, then *For you*, *Active*, *Done* and *All* with their counts. When a filter is on, a line says which
    one and clears it. *Active* is what a new user sees; the last choice is remembered.
@@ -50,7 +52,12 @@ Stickies is used by people who open it once a month and by people who live in it
    appear only for what is out of the ordinary: high or low priority, view not found, not saved.
 4. **The open note**, on a card of its own. It opens for reading; the pencil turns the text into fields. The buttons for the next
    step are fixed at the bottom of the card, outside what scrolls, so they never need looking for.
-5. **Status line**: how many notes are shown, or what just happened. Notices about the folder come after it.
+5. **Status line**: how many notes are shown, or what just happened. After it one quiet line about the notes on the web, only on
+   computers that are connected, and then notices about the folder.
+
+Everything about the web copy is on one card above the list (`WebCardViewModel`), which opens from the menu or from that line,
+never by itself. It asks one thing at a time: the code, then the project. Trouble with the web is never an error message: the notes
+are fine, so it is said in the quiet line.
 
 Status is never told by colour alone: there is always an icon and a word too.
 

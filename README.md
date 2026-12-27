@@ -10,7 +10,7 @@ Sticky notes for drawing review in Revit.
 
 Put a numbered note on any plan, section, elevation or 3D view: *"Camera too close to the door"*,
 *"Missing card reader"*. Everyone working on the project sees it in their own Revit, can comment on it and mark it
-done. No sign-in and no server: the notes are small files in the project's Dropbox folder.
+done. No sign-in and no server needed: the notes are small files in the project's Dropbox folder.
 
 The notes are drawn on top of the view and never become part of the model. They don't print, don't export, and can
 never end up on a client drawing.
@@ -139,6 +139,24 @@ theirs.
 
 <img src="docs/images/someone-else-changed-it.png" width="300" alt="Someone else changed the same title">
 
+## Showing the notes on the web
+
+Stickies can show a project's notes on your company's web page too, if it has one that is set up for it, so that people without
+Revit can follow them. The notes in the folder stay the original, and Revit never waits for the web: a copy goes there in the
+background.
+
+1. Get a code from your account on the web page.
+2. In Stickies, choose **Show notes on the web…** in the **⋯** menu and paste the code. This is done once on each computer.
+3. Choose which project the notes belong to. You choose for everyone who uses the folder.
+
+<img src="docs/images/web-project.png" width="300" alt="Choosing the project the notes belong to on the web">
+
+From then on a new or changed note is there in less than a minute, also when a colleague who has not connected made it. A line at the
+bottom of the pane says that the notes are also on the web, and when the page cannot be reached. The same menu changes the project,
+takes the notes off the web page again or disconnects the computer.
+
+If nobody connects, nothing is sent anywhere.
+
 ## Light or dark
 
 Switch between dark and light in the **⋯** menu at the top of the pane. The ribbon icon follows Revit's own theme. The
@@ -156,6 +174,7 @@ P123 School/            the project's Dropbox folder, next to the model
     active/             one small file per note
     archive/            done notes, one file per month (2026-10.json, ...)
     people/             the names of the people who use Stickies on this project
+    web.json, deleted/  only when the notes are also shown on the web
 ```
 
 Each note is a plain JSON file, so the folder can be backed up, synced or read by other tools. The format is
@@ -210,6 +229,7 @@ dotnet test Tests/Stickies.Core.Tests -c Release
 - `Stickies.Core` holds the data format and rules, with no Revit dependency. It is unit tested.
 - `Tests/UiHarness` runs the real pane outside Revit, checks it, and writes screenshots to `Tests/UiHarness/out/`.
   Set `STICKIES_HARNESS_SCALE=2` for README screenshots.
+- [docs/WEB-COPY.md](docs/WEB-COPY.md) describes the notes' copy on the web and what a server has to do for it.
 - [docs/design.md](docs/design.md) describes how the pane looks and arranges itself, and the rules to keep.
 - `Tools/Build-Release.ps1` builds both versions and packs `artifacts/Stickies-<version>.zip` with the installer
   (`Deploy/Install.cmd`, `Uninstall.cmd`, `Install-Stickies.ps1`).

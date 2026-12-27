@@ -25,10 +25,11 @@ namespace Stickies.Core.Store
             _debounce = debounce ?? TimeSpan.FromMilliseconds(500);
             _timer = new Timer(_ => Raise(), null, Timeout.Infinite, Timeout.Infinite);
 
-            foreach (var dir in new[] { folder.ActiveDir, folder.ArchiveDir })
+            // The folder itself for web.json only: a colleague may choose the web project while we look on.
+            foreach (var dir in new[] { folder.ActiveDir, folder.ArchiveDir, folder.Root })
             {
                 Directory.CreateDirectory(dir);
-                var watcher = new FileSystemWatcher(dir)
+                var watcher = new FileSystemWatcher(dir, dir == folder.Root ? Path.GetFileName(folder.WebFile) : "*.*")
                 {
                     IncludeSubdirectories = false,
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size

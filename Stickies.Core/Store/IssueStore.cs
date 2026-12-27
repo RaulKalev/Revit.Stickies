@@ -190,14 +190,30 @@ namespace Stickies.Core.Store
             Directory.CreateDirectory(Folder.ActiveDir);
             AtomicFile.WriteAllText(Folder.IssuePath(issue.Id), MarkupJson.Serialize(issue));
             issue.IsArchived = false; // a saved archived issue (reopened, commented) is active again; the archive copy is ignored
+            new DeletedNotes(Folder).Remove(issue.Id); // it is here (again)
             return SaveOutcome.Saved;
         }
 
         /// <summary>
-        /// Deletes an issue's file. As with <see cref="Save"/>, nothing happens when somebody changed the issue since the
-        /// caller loaded it. Saving the issue again brings it back.
+        /// Brings back an issue that was just deleted. When the deletion may have reached the web copy already, the issue counts
+        /// as changed after it.
         /// </summary>
-        public SaveOutcome Delete(string id, DateTimeOffset expectedModified)
+        public void Restore(Issue issue, DateTimeOffset now)
+        {
+            var deleted = new DeletedNotes(Folder).Find(issue.Id);
+            if (deleted != null)
+            {
+                now = Timestamp.ToSecond(now);
+                issue.Modified = now > deleted.At ? now : deleted.At.AddSeconds(1);
+            }
+            Save(issue);
+        }
+
+        /// <summary>
+        /// Deletes an issue's file. As with <see cref="Save"/>, nothing happens when somebody changed the issue since the
+        /// caller loaded it. <see cref="Restore"/> brings it back.
+        /// </summary>
+        public SaveOutcome Delete(string id, DateTimeOffset expectedModified, DateTimeOffset? now = null)
         {
             if (!IssueId.IsValid(id)) throw new ArgumentException("Invalid issue id: " + id, nameof(id));
             var current = Load(id);
@@ -205,6 +221,8 @@ namespace Stickies.Core.Store
             if (!Timestamp.SameSecond(current.Modified, expectedModified)) return SaveOutcome.Conflict;
             if (LoadArchive().Any(i => i.Id == id))
                 throw new InvalidOperationException("The note has been in the archive, where it would show up again. Close it instead.");
+            // Said first: a note that is only missing stays in the web copy.
+            if (File.Exists(Folder.WebFile)) new DeletedNotes(Folder).Add(id, Timestamp.ToSecond(now ?? DateTimeOffset.Now));
             File.Delete(Folder.IssuePath(id));
             return SaveOutcome.Saved;
         }

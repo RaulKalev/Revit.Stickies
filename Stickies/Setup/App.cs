@@ -56,7 +56,9 @@ namespace Stickies
             UpdateRibbon();
 
             PaneShell.EnsureRegistered(application);
-            _session = new MarkupSession(System.Windows.Threading.Dispatcher.CurrentDispatcher, Overlay);
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            var web = new WebCopy(dispatcher, WindowsSecret.AccountStore(), Environment.UserName, typeof(App).Assembly.GetName().Version.ToString(3));
+            _session = new MarkupSession(dispatcher, Overlay, web: web);
             _requests = new RevitRequests(); // ExternalEvent: must be created here, in API context
             _markers = new Revit.Overlay.MarkerOverlay(application, _requests, Overlay); // registers the DirectContext3D server
             _pane = new MarkupPane(Overlay, _session, new RevitHost(_requests), _markers);
