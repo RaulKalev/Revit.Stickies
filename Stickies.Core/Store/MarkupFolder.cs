@@ -11,6 +11,8 @@ namespace Stickies.Core.Store
     ///   active/          one file per open issue (&lt;id&gt;.json)
     ///   archive/         done issues by month (YYYY-MM.json)
     ///   people/          one file per person who has opened the project: user name and real name
+    ///   web.json         the project on the web that has a copy of the notes (only when somebody chose one)
+    ///   deleted/         one small file per note deleted on purpose (only with a copy on the web)
     ///   compact.lock     held by whichever session is archiving
     /// </code>
     /// Early builds named the folder <c>_markup</c>; such a folder is renamed to <c>_stickies</c> the first time it is
@@ -32,6 +34,8 @@ namespace Stickies.Core.Store
         public string ArchiveDir => Path.Combine(Root, "archive");
         public string PeopleDir => Path.Combine(Root, "people");
         public string ProjectFile => Path.Combine(Root, "project.json");
+        public string WebFile => Path.Combine(Root, "web.json");
+        public string DeletedDir => Path.Combine(Root, "deleted");
         public string CompactLock => Path.Combine(Root, "compact.lock");
 
         public bool Exists => Directory.Exists(Root);

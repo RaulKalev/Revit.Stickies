@@ -45,6 +45,7 @@ namespace Stickies.UI
             Unloaded += (s, e) => _overlay.Changed -= OnOverlayChanged;
 
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            ViewModel.Web.PropertyChanged += OnWebCardChanged;
             PreviewKeyDown += OnPreviewKeyDown;
             SizeChanged += (s, e) => ArrangeParts();
             ArrangeParts();
@@ -87,6 +88,13 @@ namespace Stickies.UI
             if (ViewModel.Editor.IsNew) FocusTitle();
             // The list may have become lower, or the issue was opened from its marker: keep its row in sight.
             Dispatcher.BeginInvoke(new Action(() => { if (ViewModel.Selected != null) IssueList.ScrollIntoView(ViewModel.Selected); }), DispatcherPriority.Loaded);
+        }
+
+        private void OnWebCardChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (!string.IsNullOrEmpty(e.PropertyName) || WebCard.Visibility == Visibility.Visible == ShowsWebCard) return;
+            ArrangeParts();
+            if (ViewModel.Web.ShowsCode) Dispatcher.BeginInvoke(new Action(() => Keyboard.Focus(CodeBox)), DispatcherPriority.Input);
         }
 
         private void Edit_Click(object sender, RoutedEventArgs e) => FocusTitle();
@@ -175,21 +183,25 @@ namespace Stickies.UI
 
             ShowText.Visibility = width >= PaneLayout.HeaderTextFits ? Visibility.Visible : Visibility.Collapsed;
             TipsCard.MaxHeight = Math.Max(112, height * (single ? 0.25 : 0.4)); // the list stays in sight, and the tips scroll
+            WebCard.Visibility = ShowsWebCard ? Visibility.Visible : Visibility.Collapsed;
+            WebCard.MaxHeight = Math.Max(140, height * 0.6);
             UpdateTips();
 
             BackButton.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
             CloseButton.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
 
-            // One filled button at a time: with an issue open that is its next step.
-            AddButton.Style = (Style)FindResource(hasEditor ? "Button.Secondary" : "Button.Primary");
+            // One filled button at a time: with an issue or the web card open that is its next step.
+            AddButton.Style = (Style)FindResource(hasEditor || ShowsWebCard ? "Button.Secondary" : "Button.Primary");
         }
+
+        private bool ShowsWebCard => ViewModel.Web.IsOpen && !ViewModel.HasEditor;
 
         /// <summary>
         /// "How it works" stands above the list; in a wide pane it takes the empty place beside it (XAML). While a note is
         /// open it waits.
         /// </summary>
         private void UpdateTips() =>
-            TipsCard.Visibility = ViewModel.ShowTips && !ViewModel.HasEditor && Arrangement != PaneArrangement.SideBySide ? Visibility.Visible : Visibility.Collapsed;
+            TipsCard.Visibility = ViewModel.ShowTips && !ViewModel.HasEditor && !ShowsWebCard && Arrangement != PaneArrangement.SideBySide ? Visibility.Visible : Visibility.Collapsed;
 
         private void PartsSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
         {
@@ -271,6 +283,7 @@ namespace Stickies.UI
             {
                 if (SearchBox.IsKeyboardFocusWithin && !string.IsNullOrEmpty(ViewModel.SearchText)) ViewModel.SearchText = null;
                 else if (editor != null) ViewModel.CloseOrKeep();
+                else if (ViewModel.Web.IsOpen) ViewModel.Web.CloseCommand.Execute(null);
                 else return;
                 e.Handled = true;
             }
@@ -333,12 +346,17 @@ namespace Stickies.UI
             OpenFolderItem.IsEnabled = ReloadItem.IsEnabled = Session.IsConnected;
             OpenFolderItem.ToolTip = Session.FolderPath;
             TipsItem.IsEnabled = Session.IsConnected;
+            WebItem.Visibility = ViewModel.Web.IsPossible ? Visibility.Visible : Visibility.Collapsed;
+            WebItem.Header = ViewModel.Web.MenuText;
+            WebItem.IsEnabled = Session.IsConnected;
             ChangeFolderItem.IsEnabled = Session.IsConnected || Session.NeedsFolder || Session.HasError;
         }
 
         private void Reload_Click(object sender, RoutedEventArgs e) => Session.Reload();
 
         private void Tips_Click(object sender, RoutedEventArgs e) => ViewModel.OpenTips();
+
+        private void Web_Click(object sender, RoutedEventArgs e) => ViewModel.OpenWeb();
 
         private void ToggleTheme_Click(object sender, RoutedEventArgs e) => _theme.ToggleTheme();
 
